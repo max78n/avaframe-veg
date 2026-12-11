@@ -1,6 +1,7 @@
 """Kjøremotor: jobbfil -> data -> løsneområder -> d0 per scenario -> com1DFA -> vegsjekk -> ensemble -> resultat."""
 import json, shutil, pathlib, time, logging
-import numpy as np, pandas as pd, geopandas as gpd, rasterio
+import numpy as np
+import pandas as pd, pandas as pd, geopandas as gpd, rasterio
 from rasterio.mask import mask as rmask
 from rasterio import features
 from shapely.geometry import shape, box
@@ -10,14 +11,45 @@ log = logging.getLogger("avaveg")
 
 
 # ---------- løsneområder ----------
-def losneomrader(j, omr, dtm5):
+VIND = {"N": 0, "NØ": 45, "Ø": 90, "SØ": 135, "S": 180, "SV": 225, "V": 270, "NV": 315}
+
+
+def pra_polygoner(j, omr, dtm1, buf=200.0):
+    """Veitinger-PRA (2 m, som artikkelen) fra 1 m DTM, polygonisert til løsneområder (uten hull)."""
+    from . import pra_veitinger as PV, pra_polygons as PP
+    c = j["losne"]["pra"]
+    with rasterio.open(dtm1) as s:
+        b = omr.bounds; sb = s.bounds
+        w = rasterio.windows.from_bounds(max(b[0] - buf, sb.left), max(b[1] - buf, sb.bottom),
+                                         min(b[2] + buf, sb.right), min(b[3] + buf, sb.top), s.transform)
+        w = w.round_offsets().round_lengths()
+        z1 = s.read(1, window=w, masked=True).astype("float32").filled(np.nan)
+        tr1 = s.window_transform(w)
+    f = 2; H, W = (z1.shape[0] // f) * f, (z1.shape[1] // f) * f
+    z = PV.aggregate(z1[:H, :W], f).astype("float32")
+    tr = rasterio.Affine(2 * tr1.a, 0, tr1.c, 0, 2 * tr1.e, tr1.f)
+    vind = c.get("vind", "alle"); tol = 180 if vind == "alle" else float(c.get("vind_tol", 45))
+    pra, inter = PV.compute_pra(z, 2.0, float(c.get("hs", 1.8)), 0.35, float(VIND.get(vind, 0)), tol,
+                                c.get("params", "paper"), 50.0, None, verbose=False)
+    pol = PP.make_polygons(pra, z, tr, 2.0, min_m2=j["losne"]["min_areal_m2"], d0=float(c.get("d0", 1.2)),
+                           slope=inter["slope"], aspect=PP.aspect_deg(z, 2.0))
+    if not pol:
+        return gpd.GeoDataFrame(geometry=[], crs=25833)
+    g = gpd.GeoDataFrame([{k: v for k, v in p.items() if k != "geometry"} for p in pol],
+                         geometry=[p["geometry"] for p in pol], crs=25833)
+    return g.rename(columns={"thickness": "pra_d0"})
+
+
+def losneomrader(j, omr, dtm5, dtm1=None):
     k = j["losne"]["kilde"]
     if k == "nve":
         g = data.losne_nve(omr.bounds, j["losne"]["skogeffekt"])
+    elif k == "svv":
+        g = J.svv_polygoner(j, omr)
     elif k in ("egne", "respons"):
-        g = J.egne_polygoner(j)
+        g = J.egne_polygoner(j, omr=omr)
     else:
-        raise NotImplementedError("PRA (Veitinger) krever pra_veitinger.py, som ikke er lagt inn ennå.")
+        g = pra_polygoner(j, omr, dtm1)
     if g.empty:
         raise ValueError("Ingen løsneområder i området.")
     g = g[g.geometry.intersects(omr)].copy()
@@ -75,6 +107,8 @@ def scenarioer(j, g, arbeid):
             kilde = dd.get(r.lid, dd.get("alle"))
             if kilde is None and "thickness" in g.columns:
                 kilde = r.thickness
+            if kilde is None and "svv_d0_3d" in g.columns and pd.notna(r.svv_d0_3d):
+                kilde = float(r.svv_d0_3d)  # SVV: maks 3-døgns nysnø (m) som d0
             if kilde is None:
                 raise ValueError(f"Mangler d0 for {r.lid}.")
             for sc, v in (kilde.items() if isinstance(kilde, dict) else [("direkte", kilde)]):
@@ -236,7 +270,7 @@ def kjor(jobbfil, utmappe, maks_kjoringer=None):
     veglinje = unary_union(veg.geometry) if len(veg) else None
     veg.to_file(ut / "veg.geojson", driver="GeoJSON")
     vp = vegpunkter(veg)
-    g = losneomrader(j, omr, dtm5)
+    g = losneomrader(j, omr, dtm5, dtm1)
     g.to_file(ut / "losneomrader.geojson", driver="GeoJSON")
     sc, info, boot = scenarioer(j, g, arb)
     sc.to_csv(ut / "scenarioer.csv", index=False, encoding="utf-8-sig", sep=";")

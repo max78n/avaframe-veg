@@ -40,20 +40,29 @@ button:disabled{opacity:.45;cursor:not-allowed}
 <h2>Område</h2>
 <label>Navn på jobb <input type="text" id="navn" value="jobb"></label>
 <div id="omrinfo" class="mute">Ikke tegnet.</div>
+<div class="rad" id="tegnmodus"><span class="mute">Tegneverktøyet lager nå:</span>
+ <label><input type="radio" name="tm" value="omr" checked> simuleringsområde</label>
+ <label><input type="radio" name="tm" value="losne"> løsneområde</label></div>
 
 <h2>Løsneområder</h2>
 <select id="kilde">
  <option value="nve">NVE aktsomhetskart snøskred (S2)</option>
+ <option value="tegn">Tegn løsneområder i kartet</option>
  <option value="egne">Egne polygoner (GeoJSON)</option>
- <option value="respons">Respons-polygoner (GeoJSON) – kjør bare på privatmaskin</option>
+ <option value="svv">SVV-digitaliserte løsneområder (i repoet, delvis dekning)</option>
+ <option value="respons">Respons-løsneområder (lokal fil) – kjør bare på privatmaskin</option>
  <option value="pra">PRA etter Veitinger et al. (2016)</option>
 </select>
 <div id="v_nve"><label><input type="checkbox" id="skog" checked> Med skogeffekt</label></div>
+<div id="v_tegn" class="skjult"><div class="mute">Velg «løsneområde» under Område, og tegn polygonene inne i simuleringsområdet.</div>
+ <div id="tegninfo" class="mute">Ingen løsneområder tegnet.</div><button type="button" id="slettlosne" style="background:transparent;color:var(--acc);border:1px solid var(--acc);padding:4px 8px;margin-top:4px">Slett tegnede løsneområder</button></div>
+<div id="v_respons" class="skjult"><label>Sti til Respons-fil på maskinen din (shp/gpkg/geojson) <input type="text" id="resp" placeholder="C:\data\respons_losneomrader.gpkg"></label>
+ <div class="warn">Interne data: filen lastes ikke opp, bare stien lagres i jobbfila. Jobben må kjøres på privatmaskin, ikke i GitHub Actions, og jobbfila skal ikke legges i det offentlige repoet.</div></div>
 <div id="v_egne" class="skjult"><label>GeoJSON (EPSG:4326 eller 25833) <input type="file" id="fil" accept=".geojson,.json"></label><div id="filinfo" class="mute"></div></div>
 <div id="v_pra" class="skjult">
  <label>HS [m] <input type="number" id="hs" value="1.8" step="0.1"></label>
  <label>Vindretning <select id="vind"><option>alle</option><option>N</option><option>NØ</option><option>Ø</option><option>SØ</option><option>S</option><option>SV</option><option>V</option><option>NV</option></select></label>
- <div class="warn">PRA-modulen er ikke lagt inn i kjøremotoren ennå.</div>
+ <div class="mute">PRA beregnes på 2 m DTM fra Kartverket. Mange polygoner gir lang kjøretid: hold området lite (maks 200 løsneområder).</div>
 </div>
 <label>Minste areal [m²] <input type="number" id="minareal" value="500"></label>
 
@@ -99,7 +108,7 @@ const osm=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:
 const losne=L.tileLayer.wms('https://kart.nve.no/enterprise/services/SnoskredAktsomhetLosneOmr/MapServer/WMSServer',{layers:'Losneomr_S2_snoskred_m_skogeffekt',format:'image/png',transparent:true,opacity:.7,attribution:'NVE'});
 L.control.layers({'Kartverket topo':topo,'OpenStreetMap':osm},{'NVE løsneområder snøskred (S2)':losne}).addTo(map);
 L.control.scale({imperial:false}).addTo(map);
-const tegnet=new L.FeatureGroup().addTo(map), egne=L.geoJSON(null,{style:{color:'#b5179e',weight:1}}).addTo(map);
+const tegnet=new L.FeatureGroup().addTo(map), losneTegnet=new L.FeatureGroup().addTo(map), egne=L.geoJSON(null,{style:{color:'#b5179e',weight:1}}).addTo(map);
 map.addControl(new L.Control.Draw({draw:{polygon:{allowIntersection:false,showArea:true},rectangle:true,polyline:false,circle:false,marker:false,circlemarker:false},edit:{featureGroup:tegnet}}));
 let omrade=null, egneFC=null;
 const $=id=>document.getElementById(id);
@@ -109,10 +118,13 @@ function areal(ll){const p=ll.map(c=>proj4('EPSG:4326','EPSG:25833',[c.lng,c.lat
 function settOmr(layer){tegnet.clearLayers();tegnet.addLayer(layer);const ll=layer.getLatLngs()[0];const km2=areal(ll)/1e6;
  omrade={type:'Polygon',coordinates:[ll.map(c=>[+c.lng.toFixed(6),+c.lat.toFixed(6)]).concat([[+ll[0].lng.toFixed(6),+ll[0].lat.toFixed(6)]])]};
  $('omrinfo').innerHTML=`Areal ${km2.toFixed(2)} km².`+(km2>25?' <span class="warn">Stort område: mange løsneområder og lang kjøretid.</span>':'');sjekk()}
-map.on(L.Draw.Event.CREATED,e=>settOmr(e.layer));
+function tegnLosne(layer){layer.setStyle({color:'#b5179e',weight:2,fillOpacity:.25});losneTegnet.addLayer(layer);
+ const n=losneTegnet.getLayers().length;$('tegninfo').textContent=n+' løsneområder tegnet.';sjekk()}
+map.on(L.Draw.Event.CREATED,e=>{const m=document.querySelector('input[name=tm]:checked').value;if(m==='losne'){tegnLosne(e.layer)}else{settOmr(e.layer)}});
+$('slettlosne').onclick=()=>{losneTegnet.clearLayers();$('tegninfo').textContent='Ingen løsneområder tegnet.';sjekk()};
 map.on(L.Draw.Event.EDITED,e=>e.layers.eachLayer(settOmr));
 map.on(L.Draw.Event.DELETED,()=>{omrade=null;$('omrinfo').textContent='Ikke tegnet.';sjekk()});
-function vis(){const k=$('kilde').value;$('v_nve').classList.toggle('skjult',k!=='nve');$('v_egne').classList.toggle('skjult',!(k==='egne'||k==='respons'));$('v_pra').classList.toggle('skjult',k!=='pra');
+function vis(){const k=$('kilde').value;$('v_nve').classList.toggle('skjult',k!=='nve');$('v_tegn').classList.toggle('skjult',k!=='tegn');$('v_egne').classList.toggle('skjult',k!=='egne');$('v_respons').classList.toggle('skjult',k!=='respons');$('v_pra').classList.toggle('skjult',k!=='pra');
  const m=$('modus').value;['eva','direkte','hesselbach'].forEach(x=>$('m_'+x).classList.toggle('skjult',m!==x));
  if($('kilde').value==='nve'&&!map.hasLayer(losne))losne.addTo(map);sjekk()}
 $('kilde').onchange=vis;$('modus').onchange=vis;
@@ -123,13 +135,15 @@ $('fil').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{let fc=JS
  egne.addData(vis4326);map.fitBounds(egne.getBounds());$('filinfo').textContent=`${fc.features.length} polygoner (${egneFC.crs}).`}catch(err){$('filinfo').textContent='Kunne ikke lese fila: '+err.message;egneFC=null}sjekk()};
 function omreg(c){return typeof c[0]==='number'?proj4('EPSG:25833','EPSG:4326',c):c.map(omreg)}
 function sjekk(){const k=$('kilde').value;let ok=!!omrade,msg=ok?'':'Tegn et område.';
- if(ok&&(k==='egne'||k==='respons')&&!egneFC){ok=false;msg='Last opp polygoner.'}
- if(ok&&k==='pra'){msg='PRA er ikke klar i kjøremotoren. Jobbfila kan lagres, men kjøringen stopper.'}
- if(ok&&k==='respons'){msg='Respons-polygoner er interne: kjør jobben på privatmaskinen, ikke i det offentlige repoet.'}
+ if(ok&&k==='egne'&&!egneFC){ok=false;msg='Last opp polygoner.'}
+ if(ok&&k==='respons'&&!$('resp').value.trim()){ok=false;msg='Oppgi sti til Respons-fila.'}
+ if(ok&&k==='tegn'&&!losneTegnet.getLayers().length){ok=false;msg='Tegn minst ett løsneområde (velg «løsneområde» i tegneverktøyet).'}
+ if(ok&&k==='respons'){msg='Respons er internt: kjør jobben lokalt, og legg ikke jobbfila i det offentlige repoet.'}
  $('last').disabled=!ok;$('status').textContent=msg}
-$('last').onclick=()=>{const m=$('modus').value,k=$('kilde').value;
+$('last').onclick=()=>{const m=$('modus').value;let k=$('kilde').value;
+ let fcTegn=null;if(k==='tegn'){fcTegn=losneTegnet.toGeoJSON();fcTegn.features.forEach(f=>{f.geometry.coordinates=f.geometry.coordinates.map(r=>r.map(c=>[+c[0].toFixed(6),+c[1].toFixed(6)]))});k='egne'}
  const j={versjon:1,navn:$('navn').value.trim().replace(/[^\wæøåÆØÅ-]+/g,'_')||'jobb',laget:new Date().toISOString(),omrade,omrade_crs:'EPSG:4326',
- losne:{kilde:k,skogeffekt:$('skog').checked,polygoner:egneFC?egneFC.fc:null,polygoner_crs:egneFC?egneFC.crs:'EPSG:4326',min_areal_m2:+$('minareal').value,pra:{hs:+$('hs').value,vind:$('vind').value}},
+ losne:{kilde:k,respons_sti:k==='respons'?$('resp').value.trim():null,skogeffekt:$('skog').checked,polygoner:fcTegn?fcTegn:(egneFC?egneFC.fc:null),polygoner_crs:fcTegn?'EPSG:4326':(egneFC?egneFC.crs:'EPSG:4326'),min_areal_m2:+$('minareal').value,pra:{hs:+$('hs').value,vind:$('vind').value}},
  scenario:{modus:m,T:[...document.querySelectorAll('#Tvalg input:checked')].map(i=>+i.value),grad_m_per_100m:+$('grad').value,
   d0:m==='direkte'?{alle:+$('d0').value}:{},storrelser:[...document.querySelectorAll('#Svalg input:checked')].map(i=>+i.value)},
  simulering:{celle:+$('celle').value,friksjon:$('frikt').value,tend:+$('tend').value},
