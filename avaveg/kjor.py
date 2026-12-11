@@ -1,0 +1,301 @@
+"""Kjøremotor: jobbfil -> data -> løsneområder -> d0 per scenario -> com1DFA -> vegsjekk -> ensemble -> resultat."""
+import json, shutil, pathlib, time, logging
+import numpy as np, pandas as pd, geopandas as gpd, rasterio
+from rasterio.mask import mask as rmask
+from rasterio import features
+from shapely.geometry import shape, box
+from . import data, d0 as D0, jobb as J
+
+log = logging.getLogger("avaveg")
+
+
+# ---------- løsneområder ----------
+def losneomrader(j, omr, dtm5):
+    k = j["losne"]["kilde"]
+    if k == "nve":
+        g = data.losne_nve(omr.bounds, j["losne"]["skogeffekt"])
+    elif k in ("egne", "respons"):
+        g = J.egne_polygoner(j)
+    else:
+        raise NotImplementedError("PRA (Veitinger) krever pra_veitinger.py, som ikke er lagt inn ennå.")
+    if g.empty:
+        raise ValueError("Ingen løsneområder i området.")
+    g = g[g.geometry.intersects(omr)].copy()
+    g["geometry"] = g.geometry.make_valid().buffer(0)
+    g = g.explode(index_parts=False)
+    g = g[g.geometry.type == "Polygon"].copy()
+    g["geometry"] = [shape({"type": "Polygon", "coordinates": [list(p.exterior.coords)]}) for p in g.geometry]  # uten hull
+    g = g[g.area >= j["losne"]["min_areal_m2"]].reset_index(drop=True)
+    if len(g) > j["maks_losneomrader"]:
+        raise ValueError(f"{len(g)} løsneområder er over grensen {j['maks_losneomrader']}. Mindre område eller høyere grense.")
+    g["lid"] = [f"L{i+1:03d}" for i in range(len(g))]
+    # terrengstatistikk fra 5 m DTM
+    with rasterio.open(dtm5) as s:
+        z = s.read(1, masked=True).astype(float)
+        gy, gx = np.gradient(z.filled(np.nan), s.res[0])
+        helning = np.degrees(np.arctan(np.hypot(gx, gy)))
+        zs, hs = [], []
+        for geom in g.geometry:
+            m = features.geometry_mask([geom], z.shape, s.transform, invert=True, all_touched=True)
+            zs.append(float(np.nanmean(z.filled(np.nan)[m]))); hs.append(float(np.nanmean(helning[m])))
+    g["areal_m2"] = g.area.round(0)
+    g["z_middel"] = np.round(zs, 0)
+    g["helning"] = np.round(hs, 1)
+    return g
+
+
+# ---------- d0 per scenario ----------
+def scenarioer(j, g, arbeid):
+    """Returnerer (DataFrame med lid, scenario, d0, ev. geometri-overstyring), klimainfo, bootstrap-fordelinger."""
+    s = j["scenario"]; rader = []; info = {}; boot = {}
+    if s["modus"] == "eva":
+        if s["klimapunkt"]:
+            x, y = s["klimapunkt"]
+        else:
+            w = g.area; c = g.geometry.centroid
+            x, y = float((c.x * w).sum() / w.sum()), float((c.y * w).sum() / w.sum())
+        x, y, zref = data.gts_naermeste_land(x, y)
+        serie, _ = data.gts(x, y, "sdfsw3d")
+        am = D0.arsmaks(serie) / 100.0  # cm -> m
+        tab = D0.eva(am, s["T"]); bs = D0.eva_bootstrap(am, s["T"], seed=j["ensemble"]["seed"])
+        info = dict(klimapunkt=[x, y], z_ref=zref, ar=[int(am.index.min()), int(am.index.max())], n_ar=len(am),
+                    eva=tab.round(3).to_dict("records"))
+        am.to_csv(arbeid / "arsmaks_sdfsw3d_m.csv", encoding="utf-8-sig", sep=";")
+        for i, T in enumerate(s["T"]):
+            dhs = float(tab.gumbel.iloc[i])
+            for _, r in g.iterrows():
+                d = float(D0.d0_salm(dhs, zref, r.z_middel, r.helning, s["grad_m_per_100m"]))
+                rader.append(dict(lid=r.lid, scenario=f"T{T}", T=T, dhs3_m=round(dhs, 3), d0=round(d, 3)))
+                boot[(r.lid, f"T{T}")] = D0.d0_salm(bs[:, i], zref, r.z_middel, r.helning, s["grad_m_per_100m"])
+    elif s["modus"] == "direkte":
+        dd = s["d0"]
+        if not dd:
+            raise ValueError("scenario.d0 er tom.")
+        for _, r in g.iterrows():
+            kilde = dd.get(r.lid, dd.get("alle"))
+            if kilde is None and "thickness" in g.columns:
+                kilde = r.thickness
+            if kilde is None:
+                raise ValueError(f"Mangler d0 for {r.lid}.")
+            for sc, v in (kilde.items() if isinstance(kilde, dict) else [("direkte", kilde)]):
+                rader.append(dict(lid=r.lid, scenario=sc, T=None, d0=float(v)))
+    else:  # hesselbach
+        dyb = s["hesselbach_dybde"]
+        for _, r in g.iterrows():
+            for st in s["storrelser"]:
+                a = D0.hesselbach_areal(st, dyb)
+                rader.append(dict(lid=r.lid, scenario=f"S{st}", T=None, d0=dyb, maal_areal_m2=a,
+                                  begrenset=a > r.areal_m2))
+    return pd.DataFrame(rader), info, boot
+
+
+def hesselbach_geom(geom, areal, dtm5):
+    """Øverste del av løsneområdet (høyeste celler først) til arealet er nådd."""
+    if areal >= geom.area:
+        return geom
+    with rasterio.open(dtm5) as s:
+        z, tr = rmask(s, [geom], crop=True, filled=True, nodata=np.nan, all_touched=False)
+        z = z[0]; n = int(round(areal / s.res[0] ** 2))
+        idx = np.argsort(np.nan_to_num(z, nan=-1e9).ravel())[::-1][:n]
+        m = np.zeros(z.size, "uint8"); m[idx] = 1; m = m.reshape(z.shape)
+        polys = [shape(p) for p, v in features.shapes(m, mask=m == 1, transform=tr) if v == 1]
+    return max(polys, key=lambda p: p.area).simplify(1)
+
+
+# ---------- com1DFA ----------
+def com1dfa(dem_asc_kilde, rel_geom, d0, mappe, sim):
+    from avaframe.in3Utils import cfgUtils, logUtils
+    from avaframe.com1DFA import com1DFA
+    mappe = pathlib.Path(mappe)
+    for d in ("REL", "ENT", "RES"):
+        (mappe / "Inputs" / d).mkdir(parents=True, exist_ok=True)
+    shutil.copy(dem_asc_kilde, mappe / "Inputs" / "dem.asc")
+    gpd.GeoDataFrame({"name": ["rel"], "id": ["0"], "thickness": [float(d0)]}, geometry=[rel_geom], crs=25833) \
+        .to_file(mappe / "Inputs" / "REL" / "rel.shp")
+    cm = cfgUtils.getGeneralConfig()
+    cm["MAIN"]["avalancheDir"] = str(mappe); cm["MAIN"]["nCPU"] = str(sim["ncpu"])
+    cm["FLAGS"]["createReport"] = "False"; cm["FLAGS"]["savePlot"] = "False"
+    logUtils.initiateLogger(str(mappe), "avaveg")
+    cfg = cfgUtils.getModuleConfig(com1DFA, str(mappe), toPrint=False)
+    cfg["GENERAL"]["meshCellSize"] = str(sim["celle"]); cfg["GENERAL"]["frictModel"] = sim["friksjon"]
+    cfg["GENERAL"]["resType"] = "ppr|pft|pfv"; cfg["GENERAL"]["tEnd"] = str(sim["tend"])
+    com1DFA.com1DFAMain(cm, cfgInfo=cfg)
+    ut = {}
+    for asc in (mappe / "Outputs" / "com1DFA" / "peakFiles").glob("*.asc"):
+        typ = asc.stem.split("_")[-1]
+        tif = mappe / f"{typ}.tif"
+        with rasterio.open(asc) as s:
+            a = s.read(1); prof = s.profile
+        prof.update(driver="GTiff", crs="EPSG:25833", compress="deflate", dtype="float32")
+        with rasterio.open(tif, "w", **prof) as d:
+            d.write(a.astype("float32"), 1)
+        ut[typ] = tif
+    return ut
+
+
+def dem_utsnitt(dtm5, geom, buffer_m, ut_asc):
+    """ASCII-grid rundt ett løsneområde (com1DFA-input)."""
+    with rasterio.open(dtm5) as s:
+        b = geom.buffer(buffer_m).bounds; sb = s.bounds
+        w = rasterio.windows.from_bounds(max(b[0], sb.left), max(b[1], sb.bottom), min(b[2], sb.right), min(b[3], sb.top), s.transform)
+        w = w.round_offsets().round_lengths()
+        a = s.read(1, window=w, masked=True).filled(-9999).astype("float64"); tr = s.window_transform(w)
+    cs = abs(tr.a); nr, nc = a.shape
+    with open(ut_asc, "w") as f:
+        f.write(f"ncols {nc}\nnrows {nr}\nxllcorner {tr.c:.3f}\nyllcorner {tr.f - nr * cs:.3f}\ncellsize {cs}\nNODATA_value -9999\n")
+        np.savetxt(f, a, fmt="%.2f")
+    return ut_asc
+
+
+# ---------- vegsjekk ----------
+def vegpunkter(veg, steg=1.0):
+    """Veglinje som punkter hver `steg` m, med vegref og løpemeter."""
+    rader = []
+    for i, r in veg.iterrows():
+        L = r.geometry.length
+        for s in np.arange(0, L, steg):
+            p = r.geometry.interpolate(s); rader.append((r.vegref, i, s, p.x, p.y))
+    return pd.DataFrame(rader, columns=["vegref", "seg", "m", "x", "y"])
+
+
+def vegsjekk(res, vp, veglinje, vs, steg=1.0):
+    """Krysser skredet veglinja (pft > terskel)? Vegmeter over trykkgrenser, maks på veg, avstand fra skred til veg."""
+    tom = dict(naar_veg=False, veg_m=0.0, maks_ppr_veg=0.0, maks_pft_veg=0.0, avstand_veg_m=np.nan,
+               **{f"veg_m_over_{k}kPa": 0.0 for k in vs["trykk_kpa"]})
+    with rasterio.open(res["pft"]) as s:
+        a = s.read(1); tr = s.transform
+    fot = [shape(p) for p, v in features.shapes((a > vs["pft_terskel"]).astype("uint8"), transform=tr) if v == 1]
+    if vp.empty:
+        return tom, np.zeros(0, bool)
+    from shapely.ops import unary_union
+    avst = float(unary_union(fot).distance(veglinje)) if fot else np.nan
+    xy = list(zip(vp.x, vp.y))
+    with rasterio.open(res["pft"]) as s:
+        pft = np.array([v[0] for v in s.sample(xy, masked=True)], float)
+    with rasterio.open(res["ppr"]) as s:
+        ppr = np.array([v[0] for v in s.sample(xy, masked=True)], float)
+    pft = np.nan_to_num(np.clip(pft, 0, None)); ppr = np.nan_to_num(np.clip(ppr, 0, None))
+    over = pft > vs["pft_terskel"]
+    ut = dict(naar_veg=bool(over.any()), veg_m=float(over.sum() * steg),
+              maks_ppr_veg=float(ppr.max()), maks_pft_veg=float(pft.max()), avstand_veg_m=round(avst, 1))
+    for k in vs["trykk_kpa"]:
+        ut[f"veg_m_over_{k}kPa"] = float((ppr >= k).sum() * steg)
+    return ut, over
+
+
+def _en(o, sim, vp, veglinje, vs, ut):
+    t = time.time()
+    ferdig = {k: o["mappe"] / f"{k}.tif" for k in ("pft", "ppr", "pfv")}
+    if all(f.exists() for f in ferdig.values()):  # gjenbruk (gjør avbrutte jobber gjenopptakbare)
+        res = ferdig
+    else:
+        if o["mappe"].exists():
+            shutil.rmtree(o["mappe"])
+        res = com1dfa(o["asc"], o["geom"], o["d0"], o["mappe"], sim)
+    vsj, over = vegsjekk(res, vp, veglinje, vs)
+    x = dict(lid=o["lid"], scenario=o["scenario"], **({"medlem": o["medlem"]} if "medlem" in o else {}),
+             d0=round(o["d0"], 3), areal_m2=round(o["geom"].area), volum_m3=round(o["geom"].area * o["d0"]),
+             sek=round(time.time() - t), **vsj,
+             pft_tif=str(res["pft"].relative_to(ut)), ppr_tif=str(res["ppr"].relative_to(ut)))
+    return x, over
+
+
+def _parallelt(oppg, sim, vp, veglinje, vs, ut):
+    """Kjører uavhengige com1DFA-simuleringer parallelt (én prosess per simulering)."""
+    import os
+    from concurrent.futures import ProcessPoolExecutor
+    n = int(sim.get("parallell") or os.cpu_count() or 1)
+    if n <= 1 or len(oppg) <= 1:
+        return [_en(o, sim, vp, veglinje, vs, ut) for o in oppg]
+    with ProcessPoolExecutor(n) as ex:
+        fs = [ex.submit(_en, o, sim, vp, veglinje, vs, ut) for o in oppg]
+        out = []
+        for i, f in enumerate(fs, 1):
+            out.append(f.result()); log.info("Ferdig %d/%d", i, len(fs))
+        return out
+
+
+# ---------- hovedløp ----------
+def kjor(jobbfil, utmappe, maks_kjoringer=None):
+    j = J.les(jobbfil); ut = pathlib.Path(utmappe); ut.mkdir(parents=True, exist_ok=True)
+    arb = ut / "arbeid"; arb.mkdir(exist_ok=True); t0 = time.time()
+    sim = j["simulering"]; vs = j["vegsjekk"]
+    omr = J.omrade(j)
+    bnd = box(*omr.bounds).buffer(sim["buffer_m"]).bounds
+    log.info("Henter DTM og veg")
+    dtm1 = data.dtm(bnd, str(arb / f"dtm_{sim['dtm_res']:g}m.tif"), res=sim["dtm_res"])
+    dtm5 = str(arb / f"dtm_{sim['celle']:g}m.tif")
+    if sim["dtm_res"] != sim["celle"] and not pathlib.Path(dtm5).exists():
+        data.blokkmiddel(dtm1, dtm5, sim["celle"])
+    elif sim["dtm_res"] == sim["celle"]:
+        dtm5 = dtm1
+    veg = data.veg(bnd)
+    kat = tuple(vs.get("vegkategorier", ["E", "R", "F", "K"]))
+    veg = veg[veg.vegref.fillna("").str[:1].isin(kat)].reset_index(drop=True)
+    from shapely.ops import unary_union
+    veglinje = unary_union(veg.geometry) if len(veg) else None
+    veg.to_file(ut / "veg.geojson", driver="GeoJSON")
+    vp = vegpunkter(veg)
+    g = losneomrader(j, omr, dtm5)
+    g.to_file(ut / "losneomrader.geojson", driver="GeoJSON")
+    sc, info, boot = scenarioer(j, g, arb)
+    sc.to_csv(ut / "scenarioer.csv", index=False, encoding="utf-8-sig", sep=";")
+    oppg = []
+    for r in list(sc.itertuples(index=False))[:maks_kjoringer]:
+        hel = g.loc[g.lid == r.lid, "geometry"].iloc[0]
+        geom = hesselbach_geom(hel, r.maal_areal_m2, dtm5) if j["scenario"]["modus"] == "hesselbach" else hel
+        asc = arb / f"dem_{r.lid}.asc"
+        if not asc.exists():
+            dem_utsnitt(dtm5, hel, sim["buffer_m"], asc)
+        oppg.append(dict(lid=r.lid, scenario=r.scenario, d0=float(r.d0), geom=geom, asc=asc,
+                         mappe=arb / "sim" / f"{r.lid}_{r.scenario}"))
+    rader = [x for x, _ in _parallelt(oppg, sim, vp, veglinje, vs, ut)]
+    resultat = pd.DataFrame(rader)
+    resultat.to_csv(ut / "resultat.csv", index=False, encoding="utf-8-sig", sep=";")
+    # ensemble for baner nær eller over veg
+    ens = []
+    e = j["ensemble"]
+    if e["pa"] and len(resultat) and j["scenario"]["modus"] in ("eva", "direkte"):
+        aktuelle = resultat[(resultat.naar_veg) | (resultat.avstand_veg_m <= e["naer_veg_m"])]
+        for r in aktuelle.itertuples(index=False):
+            if j["scenario"]["modus"] == "eva":
+                ford = boot[(r.lid, r.scenario)]
+            else:  # direkte: ±20 % jevn fordeling (antakelse)
+                ford = np.random.default_rng(e["seed"]).uniform(0.8 * r.d0, 1.2 * r.d0, 1000)
+            geom = g.loc[g.lid == r.lid, "geometry"].iloc[0]
+            asc = arb / f"dem_{r.lid}.asc"
+            if not asc.exists():
+                dem_utsnitt(dtm5, geom, sim["buffer_m"], asc)
+            oe = [dict(lid=r.lid, scenario=r.scenario, d0=float(dk), geom=geom, asc=asc, medlem=k,
+                       mappe=arb / "ens" / f"{r.lid}_{r.scenario}_m{k:02d}")
+                  for k, dk in enumerate(D0.lhs(ford, e["medlemmer"], e["seed"]), 1)]
+            treff = np.zeros(len(vp))
+            for x, over in _parallelt(oe, sim, vp, veglinje, vs, ut):
+                treff += over; ens.append(x)
+            vp[f"andel_{r.lid}_{r.scenario}"] = treff / e["medlemmer"]
+    ensemble = pd.DataFrame(ens)
+    resultat.to_csv(ut / "resultat.csv", index=False, encoding="utf-8-sig", sep=";")
+    if len(ensemble):
+        ensemble.to_csv(ut / "ensemble.csv", index=False, encoding="utf-8-sig", sep=";")
+        vp.to_csv(ut / "vegpunkter_ensemble.csv", index=False, encoding="utf-8-sig", sep=";")
+    meta = dict(jobb=j, klima=info, sekunder=round(time.time() - t0), antall_kjoringer=len(resultat) + len(ensemble),
+                avaframe=_versjon(), forbehold=FORBEHOLD)
+    json.dump(meta, open(ut / "meta.json", "w", encoding="utf-8"), ensure_ascii=False, indent=1, default=str)
+    return ut
+
+
+def _versjon():
+    try:
+        import importlib.metadata as m; return m.version("avaframe")
+    except Exception:
+        return "ukjent"
+
+
+FORBEHOLD = [
+    "Resultatene er scenarioer, ikke skredsannsynlighet. T gjelder lasten (3-døgns nysnø), ikke skred ved vegen.",
+    "com1DFA-parametre (friksjon samosAT/samosATAuto) er kalibrert i Alpene, ikke for norske forhold.",
+    "Salm-gradient og f(ψ) følger sveitsisk praksis og er ikke kalibrert for Norge.",
+    "Returnivå for T ≥ 300 år er ekstrapolert fra ca. 65 år seNorge-data.",
+    "Andel ensemblemedlemmer som når vegen beskriver input-usikkerhet gitt scenario, ikke en sannsynlighet.",
+    "Våtsnøskred, sørpeskred og pulverskred dekkes ikke av lastkoblingen (og pulverskred ikke av com1DFA).",
+]

@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="no">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AvaFrame veg – jobb</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet-draw@1.0.4/dist/leaflet.draw.css">
+<script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/leaflet-draw@1.0.4/dist/leaflet.draw.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/proj4@2.11.0/dist/proj4.js"></script>
+<style>
+:root{--bg:#f6f6f4;--panel:#fff;--ink:#1d2329;--mute:#5b6670;--line:#d9dcdf;--acc:#1f5f8b;--warn:#8a5a00}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#15181b;--panel:#1d2125;--ink:#e6e8ea;--mute:#9aa4ad;--line:#343a40;--acc:#6fb0dd;--warn:#e0b45c}}
+:root[data-theme="dark"]{--bg:#15181b;--panel:#1d2125;--ink:#e6e8ea;--mute:#9aa4ad;--line:#343a40;--acc:#6fb0dd;--warn:#e0b45c}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.45 system-ui,Segoe UI,Arial,sans-serif;background:var(--bg);color:var(--ink);display:flex;height:100vh}
+#map{flex:1;min-height:300px}
+aside{width:380px;max-width:100%;overflow:auto;background:var(--panel);border-left:1px solid var(--line);padding:14px 16px}
+h1{font-size:17px;margin:0 0 4px}
+h2{font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:var(--mute);margin:16px 0 6px;border-top:1px solid var(--line);padding-top:12px}
+label{display:block;margin:5px 0}
+input[type=number],input[type=text],select{width:100%;padding:5px 6px;border:1px solid var(--line);border-radius:4px;background:var(--bg);color:var(--ink)}
+.rad{display:flex;gap:8px;flex-wrap:wrap}.rad label{display:inline-flex;gap:4px;align-items:center;margin:2px 6px 2px 0}
+.mute{color:var(--mute);font-size:12px}
+.warn{color:var(--warn);font-size:12px}
+button{background:var(--acc);color:#fff;border:0;border-radius:4px;padding:9px 14px;font-weight:600;cursor:pointer;width:100%;margin-top:12px}
+button:disabled{opacity:.45;cursor:not-allowed}
+.skjult{display:none}
+#status{margin-top:8px;font-size:12px}
+@media (max-width:760px){body{flex-direction:column;height:auto}#map{height:60vh;flex:none}aside{width:100%;border-left:0;border-top:1px solid var(--line)}}
+</style>
+</head>
+<body>
+<div id="map"></div>
+<aside>
+<h1>AvaFrame veg – lag jobbfil</h1>
+<div class="mute">Tegn simuleringsområdet med polygonverktøyet i kartet. Velg kilde og scenario, og last ned jobbfila. Kjøringen skjer i GitHub Actions eller på privatmaskin.</div>
+
+<h2>Område</h2>
+<label>Navn på jobb <input type="text" id="navn" value="jobb"></label>
+<div id="omrinfo" class="mute">Ikke tegnet.</div>
+
+<h2>Løsneområder</h2>
+<select id="kilde">
+ <option value="nve">NVE aktsomhetskart snøskred (S2)</option>
+ <option value="egne">Egne polygoner (GeoJSON)</option>
+ <option value="respons">Respons-polygoner (GeoJSON) – kjør bare på privatmaskin</option>
+ <option value="pra">PRA etter Veitinger et al. (2016)</option>
+</select>
+<div id="v_nve"><label><input type="checkbox" id="skog" checked> Med skogeffekt</label></div>
+<div id="v_egne" class="skjult"><label>GeoJSON (EPSG:4326 eller 25833) <input type="file" id="fil" accept=".geojson,.json"></label><div id="filinfo" class="mute"></div></div>
+<div id="v_pra" class="skjult">
+ <label>HS [m] <input type="number" id="hs" value="1.8" step="0.1"></label>
+ <label>Vindretning <select id="vind"><option>alle</option><option>N</option><option>NØ</option><option>Ø</option><option>SØ</option><option>S</option><option>SV</option><option>V</option><option>NV</option></select></label>
+ <div class="warn">PRA-modulen er ikke lagt inn i kjøremotoren ennå.</div>
+</div>
+<label>Minste areal [m²] <input type="number" id="minareal" value="500"></label>
+
+<h2>Scenario (bruddhøyde d₀)</h2>
+<select id="modus">
+ <option value="eva">A – Ekstremverdi 3-døgns nysnø + Salm (1990)</option>
+ <option value="direkte">B – Direkte d₀</option>
+ <option value="hesselbach">C – Hesselbach (EAWS-størrelse, 1 m)</option>
+</select>
+<div id="m_eva">
+ <div class="mute">Returperiode for lasten (ikke skred ved veg):</div>
+ <div class="rad" id="Tvalg"></div>
+ <label>Høydegradient [m per 100 m] <input type="number" id="grad" value="0.05" step="0.01"></label>
+ <div class="mute">Klimapunkt: arealvektet sentroid av løsneområdene, nærmeste seNorge-landcelle.</div>
+</div>
+<div id="m_direkte" class="skjult">
+ <label>d₀ [m, normalt på terrenget] <input type="number" id="d0" value="1.0" step="0.05"></label>
+ <div class="mute">Feltet «thickness» i egne polygoner brukes hvis det finnes.</div>
+</div>
+<div id="m_hesselbach" class="skjult">
+ <div class="rad" id="Svalg"></div>
+ <div class="mute">Areal = volum / 1 m. Volum per størrelse er størrelsesorden (10²–10⁶ m³). Ingen sannsynlighet.</div>
+</div>
+
+<h2>Simulering</h2>
+<div class="rad">
+ <label>Celle [m] <select id="celle"><option>5</option><option>10</option><option>2</option></select></label>
+ <label>Friksjon <select id="frikt"><option>samosATAuto</option><option>samosAT</option><option>samosATMedium</option><option>samosATSmall</option></select></label>
+</div>
+<label>tEnd [s] <input type="number" id="tend" value="400"></label>
+<label><input type="checkbox" id="ens" checked> Ensemble for baner nær veg</label>
+<div class="rad"><label>Medlemmer <input type="number" id="medl" value="10" style="width:70px"></label><label>Nær veg [m] <input type="number" id="naer" value="50" style="width:70px"></label></div>
+<label>Terskel «når vegen», pft [m] <input type="number" id="pft" value="0.05" step="0.01"></label>
+
+<button id="last" disabled>Last ned jobbfil</button>
+<div id="status" class="mute"></div>
+</aside>
+<script>
+proj4.defs("EPSG:25833","+proj=utm +zone=33 +ellps=GRS80 +towgs84=0,0,0,0,0,0,0 +units=m +no_defs");
+const map=L.map('map').setView([61.5,8.5],7);
+const topo=L.tileLayer('https://cache.kartverket.no/v1/wmts/1.0.0/topo/default/webmercator/{z}/{y}/{x}.png',{maxZoom:18,attribution:'© Kartverket'}).addTo(map);
+const osm=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'});
+const losne=L.tileLayer.wms('https://kart.nve.no/enterprise/services/SnoskredAktsomhetLosneOmr/MapServer/WMSServer',{layers:'Losneomr_S2_snoskred_m_skogeffekt',format:'image/png',transparent:true,opacity:.7,attribution:'NVE'});
+L.control.layers({'Kartverket topo':topo,'OpenStreetMap':osm},{'NVE løsneområder snøskred (S2)':losne}).addTo(map);
+L.control.scale({imperial:false}).addTo(map);
+const tegnet=new L.FeatureGroup().addTo(map), egne=L.geoJSON(null,{style:{color:'#b5179e',weight:1}}).addTo(map);
+map.addControl(new L.Control.Draw({draw:{polygon:{allowIntersection:false,showArea:true},rectangle:true,polyline:false,circle:false,marker:false,circlemarker:false},edit:{featureGroup:tegnet}}));
+let omrade=null, egneFC=null;
+const $=id=>document.getElementById(id);
+[10,30,100,300,1000].forEach(t=>$('Tvalg').insertAdjacentHTML('beforeend',`<label><input type="checkbox" value="${t}" checked> ${t} år</label>`));
+[1,2,3,4,5].forEach(s=>$('Svalg').insertAdjacentHTML('beforeend',`<label><input type="checkbox" value="${s}" ${s>=2&&s<=4?'checked':''}> Str. ${s}</label>`));
+function areal(ll){const p=ll.map(c=>proj4('EPSG:4326','EPSG:25833',[c.lng,c.lat]));let a=0;for(let i=0;i<p.length;i++){const j=(i+1)%p.length;a+=p[i][0]*p[j][1]-p[j][0]*p[i][1]}return Math.abs(a/2)}
+function settOmr(layer){tegnet.clearLayers();tegnet.addLayer(layer);const ll=layer.getLatLngs()[0];const km2=areal(ll)/1e6;
+ omrade={type:'Polygon',coordinates:[ll.map(c=>[+c.lng.toFixed(6),+c.lat.toFixed(6)]).concat([[+ll[0].lng.toFixed(6),+ll[0].lat.toFixed(6)]])]};
+ $('omrinfo').innerHTML=`Areal ${km2.toFixed(2)} km².`+(km2>25?' <span class="warn">Stort område: mange løsneområder og lang kjøretid.</span>':'');sjekk()}
+map.on(L.Draw.Event.CREATED,e=>settOmr(e.layer));
+map.on(L.Draw.Event.EDITED,e=>e.layers.eachLayer(settOmr));
+map.on(L.Draw.Event.DELETED,()=>{omrade=null;$('omrinfo').textContent='Ikke tegnet.';sjekk()});
+function vis(){const k=$('kilde').value;$('v_nve').classList.toggle('skjult',k!=='nve');$('v_egne').classList.toggle('skjult',!(k==='egne'||k==='respons'));$('v_pra').classList.toggle('skjult',k!=='pra');
+ const m=$('modus').value;['eva','direkte','hesselbach'].forEach(x=>$('m_'+x).classList.toggle('skjult',m!==x));
+ if($('kilde').value==='nve'&&!map.hasLayer(losne))losne.addTo(map);sjekk()}
+$('kilde').onchange=vis;$('modus').onchange=vis;
+$('fil').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{let fc=JSON.parse(await f.text());if(fc.type==='Feature')fc={type:'FeatureCollection',features:[fc]};
+ const c=JSON.stringify(fc.features[0].geometry.coordinates).match(/-?\d+(\.\d+)?/);const utm=Math.abs(+c[0])>1000;
+ egneFC={fc,crs:utm?'EPSG:25833':'EPSG:4326'};egne.clearLayers();
+ const vis4326=utm?{type:'FeatureCollection',features:fc.features.map(ft=>({type:'Feature',properties:ft.properties,geometry:{type:ft.geometry.type,coordinates:omreg(ft.geometry.coordinates)}}))}:fc;
+ egne.addData(vis4326);map.fitBounds(egne.getBounds());$('filinfo').textContent=`${fc.features.length} polygoner (${egneFC.crs}).`}catch(err){$('filinfo').textContent='Kunne ikke lese fila: '+err.message;egneFC=null}sjekk()};
+function omreg(c){return typeof c[0]==='number'?proj4('EPSG:25833','EPSG:4326',c):c.map(omreg)}
+function sjekk(){const k=$('kilde').value;let ok=!!omrade,msg=ok?'':'Tegn et område.';
+ if(ok&&(k==='egne'||k==='respons')&&!egneFC){ok=false;msg='Last opp polygoner.'}
+ if(ok&&k==='pra'){msg='PRA er ikke klar i kjøremotoren. Jobbfila kan lagres, men kjøringen stopper.'}
+ if(ok&&k==='respons'){msg='Respons-polygoner er interne: kjør jobben på privatmaskinen, ikke i det offentlige repoet.'}
+ $('last').disabled=!ok;$('status').textContent=msg}
+$('last').onclick=()=>{const m=$('modus').value,k=$('kilde').value;
+ const j={versjon:1,navn:$('navn').value.trim().replace(/[^\wæøåÆØÅ-]+/g,'_')||'jobb',laget:new Date().toISOString(),omrade,omrade_crs:'EPSG:4326',
+ losne:{kilde:k,skogeffekt:$('skog').checked,polygoner:egneFC?egneFC.fc:null,polygoner_crs:egneFC?egneFC.crs:'EPSG:4326',min_areal_m2:+$('minareal').value,pra:{hs:+$('hs').value,vind:$('vind').value}},
+ scenario:{modus:m,T:[...document.querySelectorAll('#Tvalg input:checked')].map(i=>+i.value),grad_m_per_100m:+$('grad').value,
+  d0:m==='direkte'?{alle:+$('d0').value}:{},storrelser:[...document.querySelectorAll('#Svalg input:checked')].map(i=>+i.value)},
+ simulering:{celle:+$('celle').value,friksjon:$('frikt').value,tend:+$('tend').value},
+ vegsjekk:{pft_terskel:+$('pft').value,trykk_kpa:[1,10,30]},
+ ensemble:{pa:$('ens').checked,medlemmer:+$('medl').value,naer_veg_m:+$('naer').value}};
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(j,null,1)],{type:'application/json'}));a.download=`jobb_${j.navn}.json`;a.click();
+ $('status').textContent=`Lagret jobb_${j.navn}.json. Last den opp til mappa jobber/ i repoet.`};
+vis();
+</script>
+</body>
+</html>
