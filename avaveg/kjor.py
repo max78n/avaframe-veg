@@ -44,7 +44,7 @@ def losneomrader(j, omr, dtm5, dtm1=None):
     if k == "nve":
         g = data.losne_nve(omr.bounds, j["losne"]["skogeffekt"])
     elif k in ("egne", "respons"):
-        g = J.egne_polygoner(j)
+        g = J.egne_polygoner(j, omr=omr)
     else:
         g = pra_polygoner(j, omr, dtm1)
     if g.empty:

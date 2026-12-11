@@ -30,8 +30,9 @@ Kilde: Kartverket DTM (`wcs.geonorge.no`, `nhm_dtm_topo_25833`), NLOD. Store omr
 | Kilde | Beskrivelse |
 |---|---|
 | `nve` | NVE aktsomhetskart snøskred S2, løsneområder med eller uten skogeffekt. NVEs egen d₀ og V₀ følger med til sammenligning. |
+| `tegn` | Løsneområder tegnet direkte i kartsiden (velg «løsneområde» i tegneverktøyet). Lagres som `egne` i jobbfila. |
 | `egne` | GeoJSON lastet opp i kartsiden. Feltet `thickness` brukes som d₀ i modus B. |
-| `respons` | Som `egne`. Er internt, så det kjøres bare på privatmaskin. |
+| `respons` | Interne Respons-løsneområder. Jobbfila inneholder bare `respons_sti`, en sti til en lokal fil (shp/gpkg/geojson), og polygonene innenfor området leses lokalt. Jobben avvises i GitHub Actions. Ikke legg Respons-filer eller jobbfiler med Respons i det offentlige repoet. |
 | `pra` | Veitinger et al. (2016) fra 2 m DTM (`avaveg/pra_veitinger.py`, `pra_polygons.py`): helning, vindle og ruhet med fuzzy AND, hysterese 0,8/0,6, oppdeling etter skredløp og tak på 20 000 m². Parametre i jobbfila: `hs`, `vind` (N, NØ … eller `alle`), `vind_tol`, `params` (`paper` eller `code`). Standard-/artikkelparametre er kalibrert i Alpene. |
 
 ## Scenariomoduser (d₀)

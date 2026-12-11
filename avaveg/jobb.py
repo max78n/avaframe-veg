@@ -10,6 +10,7 @@ STANDARD = {
     "omrade_crs": "EPSG:4326",
     "losne": {"kilde": "nve",             # nve | egne | pra | respons
               "skogeffekt": True,          # nve: lag med/uten skogeffekt
+              "respons_sti": None,         # respons: lokal fil (shp/gpkg/geojson) med løsneområder, leses bare lokalt
               "polygoner": None,           # egne/respons: GeoJSON FeatureCollection
               "polygoner_crs": "EPSG:4326",
               "min_areal_m2": 500,
@@ -55,7 +56,18 @@ def omrade(j, crs=25833):
     return gpd.GeoSeries([shape(g)], crs=j["omrade_crs"]).to_crs(crs).iloc[0]
 
 
-def egne_polygoner(j, crs=25833):
+def egne_polygoner(j, crs=25833, omr=None):
+    import os
+    if j["losne"]["kilde"] == "respons":
+        if os.environ.get("GITHUB_ACTIONS"):
+            raise ValueError("Respons-polygoner er interne og skal ikke kjøres i GitHub Actions. Kjør jobben lokalt.")
+        sti = j["losne"].get("respons_sti")
+        if sti:
+            g = gpd.read_file(sti)
+            if g.crs is None:
+                raise ValueError("Respons-fila mangler CRS.")
+            g = g.to_crs(crs)
+            return g[g.intersects(omr)].copy() if omr is not None else g
     fc = j["losne"]["polygoner"]
     if not fc:
         raise ValueError("losne.kilde er egne/respons, men losne.polygoner er tom.")
