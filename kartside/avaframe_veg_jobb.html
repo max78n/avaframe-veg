@@ -53,7 +53,7 @@ button:disabled{opacity:.45;cursor:not-allowed}
 <div id="v_pra" class="skjult">
  <label>HS [m] <input type="number" id="hs" value="1.8" step="0.1"></label>
  <label>Vindretning <select id="vind"><option>alle</option><option>N</option><option>NØ</option><option>Ø</option><option>SØ</option><option>S</option><option>SV</option><option>V</option><option>NV</option></select></label>
- <div class="warn">PRA-modulen er ikke lagt inn i kjøremotoren ennå.</div>
+ <div class="mute">PRA beregnes på 2 m DTM fra Kartverket. Mange polygoner gir lang kjøretid: hold området lite (maks 200 løsneområder).</div>
 </div>
 <label>Minste areal [m²] <input type="number" id="minareal" value="500"></label>
 
@@ -124,7 +124,6 @@ $('fil').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{let fc=JS
 function omreg(c){return typeof c[0]==='number'?proj4('EPSG:25833','EPSG:4326',c):c.map(omreg)}
 function sjekk(){const k=$('kilde').value;let ok=!!omrade,msg=ok?'':'Tegn et område.';
  if(ok&&(k==='egne'||k==='respons')&&!egneFC){ok=false;msg='Last opp polygoner.'}
- if(ok&&k==='pra'){msg='PRA er ikke klar i kjøremotoren. Jobbfila kan lagres, men kjøringen stopper.'}
  if(ok&&k==='respons'){msg='Respons-polygoner er interne: kjør jobben på privatmaskinen, ikke i det offentlige repoet.'}
  $('last').disabled=!ok;$('status').textContent=msg}
 $('last').onclick=()=>{const m=$('modus').value,k=$('kilde').value;

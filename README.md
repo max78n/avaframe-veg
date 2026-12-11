@@ -32,7 +32,7 @@ Kilde: Kartverket DTM (`wcs.geonorge.no`, `nhm_dtm_topo_25833`), NLOD. Store omr
 | `nve` | NVE aktsomhetskart snøskred S2, løsneområder med eller uten skogeffekt. NVEs egen d₀ og V₀ følger med til sammenligning. |
 | `egne` | GeoJSON lastet opp i kartsiden. Feltet `thickness` brukes som d₀ i modus B. |
 | `respons` | Som `egne`. Er internt, så det kjøres bare på privatmaskin. |
-| `pra` | Veitinger et al. (2016). Er ikke lagt inn ennå, fordi det venter på `pra_veitinger.py`. |
+| `pra` | Veitinger et al. (2016) fra 2 m DTM (`avaveg/pra_veitinger.py`, `pra_polygons.py`): helning, vindle og ruhet med fuzzy AND, hysterese 0,8/0,6, oppdeling etter skredløp og tak på 20 000 m². Parametre i jobbfila: `hs`, `vind` (N, NØ … eller `alle`), `vind_tol`, `params` (`paper` eller `code`). Standard-/artikkelparametre er kalibrert i Alpene. |
 
 ## Scenariomoduser (d₀)
 - **A – eva:** årsmaks av 3-døgns nysnø (seNorge `sdfsw3d`) i nærmeste landcelle til det arealvektede sentrum av løsneområdene. Ekstremverdiene beregnes med Gumbel (MLE) og GEV med fast ξ = 0,028–0,062, samme metode som `klima.py`. Returnivået for T = 10, 30, 100, 300 og 1000 år regnes om med Salm et al. (1990): d₀ = (ΔHS₃ + 0,05 m · Δz/100 m) · f(ψ), der f(ψ) = 0,291 / (sin ψ − 0,202 cos ψ), ψ er middelhelningen og z er middelhøyden til løsneområdet. d₀ er tykkelse normalt på terrenget (relTh i com1DFA), så det skal ikke multipliseres med cos ψ i tillegg.
