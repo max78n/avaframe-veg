@@ -1,0 +1,6 @@
+{"navn":"test_C01_Knutstugugrove","omrade_crs":"EPSG:25833",
+ "omrade":{"type":"Polygon","coordinates":[[[157752,6872806],[160240,6872806],[160240,6875203],[157752,6875203],[157752,6872806]]]},
+ "losne":{"kilde":"nve"},
+ "scenario":{"modus":"eva","T":[10,100,1000]},
+ "simulering":{"tend":300,"buffer_m":1000},
+ "ensemble":{"pa":true,"medlemmer":6}}
