@@ -1,6 +1,7 @@
 """Kjøremotor: jobbfil -> data -> løsneområder -> d0 per scenario -> com1DFA -> vegsjekk -> ensemble -> resultat."""
 import json, shutil, pathlib, time, logging
-import numpy as np, pandas as pd, geopandas as gpd, rasterio
+import numpy as np
+import pandas as pd, pandas as pd, geopandas as gpd, rasterio
 from rasterio.mask import mask as rmask
 from rasterio import features
 from shapely.geometry import shape, box
@@ -43,6 +44,8 @@ def losneomrader(j, omr, dtm5, dtm1=None):
     k = j["losne"]["kilde"]
     if k == "nve":
         g = data.losne_nve(omr.bounds, j["losne"]["skogeffekt"])
+    elif k == "svv":
+        g = J.svv_polygoner(j, omr)
     elif k in ("egne", "respons"):
         g = J.egne_polygoner(j, omr=omr)
     else:
@@ -104,6 +107,8 @@ def scenarioer(j, g, arbeid):
             kilde = dd.get(r.lid, dd.get("alle"))
             if kilde is None and "thickness" in g.columns:
                 kilde = r.thickness
+            if kilde is None and "svv_d0_3d" in g.columns and pd.notna(r.svv_d0_3d):
+                kilde = float(r.svv_d0_3d)  # SVV: maks 3-døgns nysnø (m) som d0
             if kilde is None:
                 raise ValueError(f"Mangler d0 for {r.lid}.")
             for sc, v in (kilde.items() if isinstance(kilde, dict) else [("direkte", kilde)]):
