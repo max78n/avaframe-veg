@@ -133,13 +133,14 @@ def scenarioer(j, g, arbeid):
                 raise ValueError(f"Mangler d0 for {r.lid}.")
             for sc, v in (kilde.items() if isinstance(kilde, dict) else [("direkte", kilde)]):
                 rader.append(dict(lid=r.lid, scenario=sc, T=None, d0=float(v)))
-    else:  # hesselbach
+    else:  # hesselbach: størrelse A, løsnevolum V_O(A) = 20·5^A, fast dybde (Hesselbach et al. 2026, Fischer et al. 2026)
         dyb = s["hesselbach_dybde"]
         for _, r in g.iterrows():
+            am = D0.a_max(r.areal_m2, dyb)
             for st in s["storrelser"]:
                 a = D0.hesselbach_areal(st, dyb)
-                rader.append(dict(lid=r.lid, scenario=f"S{st}", T=None, d0=dyb, maal_areal_m2=a,
-                                  begrenset=a > r.areal_m2))
+                rader.append(dict(lid=r.lid, scenario=f"S{st}", T=None, d0=dyb, maal_areal_m2=a, storrelse=int(st),
+                                  a_max=am, utelukket=bool(st > am)))
     return pd.DataFrame(rader), info, boot
 
 
@@ -214,7 +215,7 @@ def vegpunkter(veg, steg=1.0):
 
 def vegsjekk(res, vp, veglinje, vs, steg=1.0):
     """Krysser skredet veglinja (pft > terskel)? Vegmeter over trykkgrenser, maks på veg, avstand fra skred til veg."""
-    tom = dict(naar_veg=False, veg_m=0.0, maks_ppr_veg=0.0, maks_pft_veg=0.0, avstand_veg_m=np.nan,
+    tom = dict(naar_veg=False, veg_m=0.0, maks_ppr_veg=0.0, maks_pft_veg=0.0, maks_pfv_veg=0.0, avstand_veg_m=np.nan,
                **{f"veg_m_over_{k}kPa": 0.0 for k in vs["trykk_kpa"]})
     with rasterio.open(res["pft"]) as s:
         a = s.read(1); tr = s.transform
@@ -229,9 +230,15 @@ def vegsjekk(res, vp, veglinje, vs, steg=1.0):
     with rasterio.open(res["ppr"]) as s:
         ppr = np.array([v[0] for v in s.sample(xy, masked=True)], float)
     pft = np.nan_to_num(np.clip(pft, 0, None)); ppr = np.nan_to_num(np.clip(ppr, 0, None))
+    if "pfv" in res:
+        with rasterio.open(res["pfv"]) as s:
+            pfv = np.nan_to_num(np.clip(np.array([v[0] for v in s.sample(xy, masked=True)], float), 0, None))
+    else:
+        pfv = np.zeros(len(xy))
     over = pft > vs["pft_terskel"]
     ut = dict(naar_veg=bool(over.any()), veg_m=float(over.sum() * steg),
-              maks_ppr_veg=float(ppr.max()), maks_pft_veg=float(pft.max()), avstand_veg_m=round(avst, 1))
+              maks_ppr_veg=float(ppr.max()), maks_pft_veg=float(pft.max()), maks_pfv_veg=float(pfv.max()),
+              avstand_veg_m=round(avst, 1))
     for k in vs["trykk_kpa"]:
         ut[f"veg_m_over_{k}kPa"] = float((ppr >= k).sum() * steg)
     return ut, over
@@ -280,6 +287,60 @@ def sammenlign_skredlop(g, lop, resultat, dtm5, maks_avstand=200.0):
     return pd.concat([resultat.reset_index(drop=True), pd.DataFrame(rader)], axis=1)
 
 
+def over_veg(pft_tif, asc, veglinje, terskel, avstand):
+    """Går skredet over vegen (OV)? Sant hvis celler med pft > terskel ligger >= `avstand` m fra veglinja og lavere enn
+    nærmeste vegcelle (nedenfor vegen). Returnerer (bool, antall celler)."""
+    from scipy import ndimage
+    if veglinje is None:
+        return False, 0
+    with rasterio.open(pft_tif) as s:
+        a = s.read(1); tr = s.transform; res = abs(tr.a)
+    with rasterio.open(asc) as s:
+        z = s.read(1, masked=True).astype(float).filled(np.nan)
+    if z.shape != a.shape:
+        return False, 0
+    vm = features.rasterize([(veglinje.buffer(res / 2), 1)], out_shape=a.shape, transform=tr, fill=0, all_touched=True).astype(bool)
+    if not vm.any():
+        return False, 0
+    dist, idx = ndimage.distance_transform_edt(~vm, return_indices=True, sampling=res)
+    celler = (a > terskel) & (dist >= avstand) & (z < z[idx[0], idx[1]])
+    return bool(celler.any()), int(celler.sum())
+
+
+def utlop_lengde(pft_tif, asc, geom, terskel):
+    """Horisontal avstand [m] i luftlinje fra løsneområdets høyeste celle til fjerneste celle med pft > terskel.
+    Tilnærming til projisert reiselengde (lengden langs løpet er litt større)."""
+    with rasterio.open(pft_tif) as s:
+        a = s.read(1); tr = s.transform
+    with rasterio.open(asc) as s:
+        z = s.read(1, masked=True).astype(float).filled(np.nan)
+    if z.shape != a.shape:
+        return np.nan
+    m = features.geometry_mask([geom], a.shape, tr, invert=True, all_touched=True) & np.isfinite(z)
+    if not m.any() or not (a > terskel).any():
+        return np.nan
+    r0, c0 = np.unravel_index(np.argmax(np.where(m, z, -np.inf)), z.shape)
+    rr, cc = np.nonzero(a > terskel)
+    return round(float(np.hypot((rr - r0) * tr.e, (cc - c0) * tr.a).max()), 1)
+
+
+def storrelsematrise(res, sc, vs):
+    """Modus C: status per løp og størrelse (UL utelukket, NIV når ikke veg, NV når veg, OV går over veg) og størrelse
+    per kriterium (Fischer et al. 2026): dimensjon = input A (ingen medrivning, avsetning = løsnevolum), utløp fra utlop_m,
+    destruktiv fra maks trykk på vegen. Størrelse som maks av de tre."""
+    sc = sc.copy()
+    ul = sc[sc["utelukket"]][["lid", "scenario", "storrelse", "a_max"]].copy()
+    ul["status"] = "UL"
+    if len(res):
+        res = res.merge(sc[["lid", "scenario", "storrelse", "a_max"]], on=["lid", "scenario"], how="left")
+        res["status"] = np.where(~res["naar_veg"], "NIV", np.where(res["ov_veg"], "OV", "NV"))
+        res["A_utlop"] = [round(D0.storrelse_fra_utlop(v), 2) for v in res["utlop_m"]]
+        res["A_trykk_veg"] = np.round(D0.storrelse_fra_trykk(res["maks_ppr_veg"]), 2)
+        res["A_trykk_felt"] = np.round(D0.storrelse_fra_trykk(res["maks_ppr_felt_kpa"]), 2)
+        res["A_maks"] = res[["storrelse", "A_utlop", "A_trykk_felt"]].max(axis=1)
+    return pd.concat([res, ul], ignore_index=True) if len(ul) else res
+
+
 def _en(o, sim, vp, veglinje, vs, ut):
     t = time.time()
     ferdig = {k: o["mappe"] / f"{k}.tif" for k in ("pft", "ppr", "pfv")}
@@ -291,6 +352,12 @@ def _en(o, sim, vp, veglinje, vs, ut):
         res = com1dfa(o["asc"], o["geom"], o["d0"], o["mappe"], sim)
     vsj, over = vegsjekk(res, vp, veglinje, vs)
     vsj["z_min_pft"] = z_min_fotavtrykk(res["pft"], o["asc"], vs["pft_terskel"])
+    if o.get("storrelse"):  # modus C
+        vsj["ov_veg"], vsj["ov_celler"] = over_veg(res["pft"], o["asc"], veglinje, vs["pft_terskel"], vs.get("ov_avstand_m", 20))
+        vsj["utlop_m"] = utlop_lengde(res["pft"], o["asc"], o["geom"], vs["pft_terskel"])
+        with rasterio.open(res["ppr"]) as sp:
+            pp = sp.read(1)
+        vsj["maks_ppr_felt_kpa"] = round(float(np.nanmax(pp)), 2) if np.isfinite(pp).any() and np.nanmax(pp) > 0 else 0.0
     x = dict(lid=o["lid"], scenario=o["scenario"], **({"medlem": o["medlem"]} if "medlem" in o else {}),
              d0=round(o["d0"], 3), areal_m2=round(o["geom"].area), volum_m3=round(o["geom"].area * o["d0"] / np.cos(np.radians(o.get("helning", 0.0)))),  # d0 normalt, areal horisontalt
              sek=round(time.time() - t), **vsj,
@@ -348,17 +415,22 @@ def kjor(jobbfil, utmappe, maks_kjoringer=None):
     sc, info, boot = scenarioer(j, g, arb)
     sc.to_csv(ut / "scenarioer.csv", index=False, encoding="utf-8-sig", sep=";")
     oppg = []
-    for r in list(sc.itertuples(index=False))[:maks_kjoringer]:
+    sim_sc = sc[~sc["utelukket"]] if "utelukket" in sc.columns else sc
+    for r in list(sim_sc.itertuples(index=False))[:maks_kjoringer]:
         hel = g.loc[g.lid == r.lid, "geometry"].iloc[0]
         geom = hesselbach_geom(hel, r.maal_areal_m2, dtm5) if j["scenario"]["modus"] == "hesselbach" else hel
         asc = arb / f"dem_{r.lid}.asc"
         if not asc.exists():
             dem_utsnitt(dtm5, hel, sim["buffer_m"], asc)
         oppg.append(dict(lid=r.lid, scenario=r.scenario, d0=float(r.d0), geom=geom, asc=asc,
+                         storrelse=int(r.storrelse) if hasattr(r, "storrelse") else None,
                          helning=float(g.loc[g.lid == r.lid, "helning"].iloc[0]),
                          mappe=arb / "sim" / f"{r.lid}_{r.scenario}"))
     rader = [x for x, _ in _parallelt(oppg, sim, vp, veglinje, vs, ut)]
-    resultat = sammenlign_skredlop(g, lop, pd.DataFrame(rader), dtm5)
+    resultat = pd.DataFrame(rader)
+    if j["scenario"]["modus"] == "hesselbach":
+        resultat = storrelsematrise(resultat, sc, j["vegsjekk"])
+    resultat = sammenlign_skredlop(g, lop, resultat, dtm5)
     resultat.to_csv(ut / "resultat.csv", index=False, encoding="utf-8-sig", sep=";")
     # ensemble for baner nær eller over veg
     ens = []

@@ -26,12 +26,16 @@ def vektoriser(tif, terskel):
     return geoms
 
 
+if "status" in res.columns:  # modus C: UL-rader har ingen simulering
+    res["naar_veg"] = res["naar_veg"].fillna(False).astype(bool)
 lag = {}
 for sc, grp in res.groupby("scenario", sort=False):
     lag[sc] = {}
     for typ, terskel, navn in KLASSER:
         geoms = []
         for r in grp.itertuples():
+            if pd.isna(getattr(r, "pft_tif", np.nan)):
+                continue
             geoms += vektoriser(getattr(r, f"{typ}_tif"), terskel)
         if geoms:
             from shapely.ops import unary_union
@@ -77,6 +81,22 @@ t2 = tabell(res, [("lid", "Løsneområde"), ("scenario", "Scenario"), ("d0", "d�
                   ("maks_pft_veg", "Maks pft veg [m]"), ("maks_ppr_veg", "Maks ppr veg [kPa]"), ("avstand_veg_m", "Avstand til veg [m]")]
             + ([("objectid", "OBJECTID")] if "objectid" in res.columns else [])
             + ([("z_min_pft", "Laveste z pft [moh]")] if "z_min_pft" in res.columns else []))
+t_mat = ""
+if "status" in res.columns:
+    mat = res.pivot_table(index="lid", columns="storrelse", values="status", aggfunc="first").reset_index()
+    mat.columns = ["lid"] + [f"A{int(c)}" for c in mat.columns[1:]]
+    am = res.groupby("lid")["a_max"].first().reset_index()
+    mat = mat.merge(am, on="lid")
+    t_mat = ("<h2>Størrelsesmatrise per løsneområde</h2><p class='mute'>UL: løsneområdet kan ikke gi størrelsen (areal × "
+             f"{j['scenario']['hesselbach_dybde']:g} m < løsnevolum 20·5<sup>A</sup>). NIV: når ikke vegen. NV: når vegen. "
+             "OV: går over vegen (pft over terskel ≥ " f"{vs.get('ov_avstand_m', 20)} m nedenfor vegen). "
+             "Størrelse A etter Fischer et al. (ISSW 2026). Modellert, ikke observert.</p>"
+             + tabell(mat, [("lid", "Løsneområde"), ("a_max", "A_max")] + [(f"A{a}", f"A = {a}") for a in range(1, 6) if f"A{a}" in mat.columns])
+             + "<p class='mute'>Modellerte parametre på vegen (maks over vegpunkter) og størrelse per kriterium:</p>"
+             + tabell(res[res.status != "UL"], [("lid", "Løsneområde"), ("scenario", "Størrelse"), ("status", "Status"),
+                      ("maks_pft_veg", "Maks pft veg [m]"), ("maks_pfv_veg", "Maks hastighet veg [m/s]"),
+                      ("maks_ppr_veg", "Maks ppr veg [kPa]"), ("veg_m", "Vegmeter"), ("utlop_m", "Utløp [m]"),
+                      ("A_utlop", "A utløp"), ("A_trykk_veg", "A trykk veg"), ("A_trykk_felt", "A trykk felt"), ("A_maks", "A maks")]))
 t_lop = ""
 if "dz_utlop_m" in res.columns:
     t_lop = ("<h2>Sammenligning med Respons-skredløp</h2><p class='mute'>Nærmeste skredløp innen 200 m fra løsneområdet. "
@@ -102,7 +122,7 @@ if k:
              f"<table><thead><tr><th>T [år]</th><th>ΔHS₃ Gumbel [cm]</th><th>GEV [cm]</th></tr></thead><tbody>{rows}</tbody></table>")
 
 forb = "".join(f"<li>{html.escape(f)}</li>" for f in meta["forbehold"])
-modus = {"eva": "A – ekstremverdi + Salm", "direkte": "B – direkte d₀", "hesselbach": "C – Hesselbach (EAWS-størrelse, 1 m)"}[j["scenario"]["modus"]]
+modus = {"eva": "A – ekstremverdi + Salm", "direkte": "B – direkte d₀", "hesselbach": "C – størrelsesmatrise (Hesselbach/Fischer, løsnevolum 20·5^A, dybde 1 m)"}[j["scenario"]["modus"]]
 data = json.dumps(dict(lag=lag, los=los4, veg=veg4, omr=omr, lop=lop4), ensure_ascii=False)
 
 side = f"""<!doctype html><html lang="no"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">

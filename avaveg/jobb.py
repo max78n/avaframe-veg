@@ -23,11 +23,11 @@ STANDARD = {
                  "grad_m_per_100m": 0.05,
                  "d0": {},                 # direkte: {"navn": d0} eller {"alle": d0}; per T: {"T100": 1.2, ...}
                  "d0_fra_losneomrade": False,  # direkte: bruk d0 fra kilden (Respons/SVV: VOLUM/areal·cos ψ, egne: thickness)
-                 "storrelser": [2, 3, 4], # hesselbach (EAWS 1–5)
+                 "storrelser": [1, 2, 3, 4, 5], # hesselbach: størrelse A (Fischer et al. 2026), løsnevolum 20·5^A
                  "hesselbach_dybde": 1.0},
     "simulering": {"celle": 5.0, "dtm_res": 1.0, "buffer_m": 1500, "friksjon": "samosATAuto",
                    "tend": 400, "ncpu": 1, "parallell": None},
-    "vegsjekk": {"pft_terskel": 0.05, "trykk_kpa": [1, 10, 30], "vegkategorier": ["E", "R", "F", "K"]},
+    "vegsjekk": {"pft_terskel": 0.05, "ov_avstand_m": 20, "trykk_kpa": [1, 10, 30], "vegkategorier": ["E", "R", "F", "K"]},
     "ensemble": {"pa": True, "medlemmer": 10, "naer_veg_m": 50, "seed": 1},
     "maks_losneomrader": 200,
 }

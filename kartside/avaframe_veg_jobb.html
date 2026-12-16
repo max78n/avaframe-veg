@@ -76,7 +76,7 @@ button:disabled{opacity:.45;cursor:not-allowed}
 <select id="modus">
  <option value="eva">A – Ekstremverdi 3-døgns nysnø + Salm (1990)</option>
  <option value="direkte">B – Direkte d₀</option>
- <option value="hesselbach">C – Hesselbach (EAWS-størrelse, 1 m)</option>
+ <option value="hesselbach">C – Størrelsesmatrise (Hesselbach/Fischer, 1 m)</option>
 </select>
 <div id="m_eva">
  <div class="mute">Returperiode for lasten (ikke skred ved veg):</div>
@@ -91,7 +91,7 @@ button:disabled{opacity:.45;cursor:not-allowed}
 </div>
 <div id="m_hesselbach" class="skjult">
  <div class="rad" id="Svalg"></div>
- <div class="mute">Areal = volum / 1 m. Volum per størrelse er størrelsesorden (10²–10⁶ m³). Ingen sannsynlighet.</div>
+ <div class="mute">Løsnevolum 20·5<sup>A</sup> m³ (100–62 500 m³, Fischer et al. 2026), areal = volum / 1 m. Størrelser større enn løsneområdet kan gi settes til UL. Resultat per løp: UL / NIV / NV / OV. Ingen sannsynlighet.</div>
 </div>
 
 <h2>Simulering</h2>
@@ -120,7 +120,7 @@ map.addControl(new L.Control.Draw({draw:{polygon:{allowIntersection:false,showAr
 let omrade=null, egneFC=null;
 const $=id=>document.getElementById(id);
 [10,30,100,300,1000].forEach(t=>$('Tvalg').insertAdjacentHTML('beforeend',`<label><input type="checkbox" value="${t}" checked> ${t} år</label>`));
-[1,2,3,4,5].forEach(s=>$('Svalg').insertAdjacentHTML('beforeend',`<label><input type="checkbox" value="${s}" ${s>=2&&s<=4?'checked':''}> Str. ${s}</label>`));
+[1,2,3,4,5].forEach(s=>$('Svalg').insertAdjacentHTML('beforeend',`<label><input type="checkbox" value="${s}" checked> Str. ${s}</label>`));
 function areal(ll){const p=ll.map(c=>proj4('EPSG:4326','EPSG:25833',[c.lng,c.lat]));let a=0;for(let i=0;i<p.length;i++){const j=(i+1)%p.length;a+=p[i][0]*p[j][1]-p[j][0]*p[i][1]}return Math.abs(a/2)}
 function settOmr(layer){tegnet.clearLayers();tegnet.addLayer(layer);const ll=layer.getLatLngs()[0];const km2=areal(ll)/1e6;
  omrade={type:'Polygon',coordinates:[ll.map(c=>[+c.lng.toFixed(6),+c.lat.toFixed(6)]).concat([[+ll[0].lng.toFixed(6),+ll[0].lat.toFixed(6)]])]};
