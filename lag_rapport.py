@@ -13,6 +13,7 @@ res = pd.read_csv(ut / "resultat.csv", sep=";", encoding="utf-8-sig")
 ens = pd.read_csv(ut / "ensemble.csv", sep=";", encoding="utf-8-sig") if (ut / "ensemble.csv").exists() else pd.DataFrame()
 los = gpd.read_file(ut / "losneomrader.geojson")
 veg = gpd.read_file(ut / "veg.geojson")
+lop = gpd.read_file(ut / "skredlop.geojson") if (ut / "skredlop.geojson").exists() else gpd.GeoDataFrame(geometry=[], crs=25833)
 
 KLASSER = [("pft", vs["pft_terskel"], f"pft > {vs['pft_terskel']} m")] + [("ppr", k, f"ppr ≥ {k} kPa") for k in vs["trykk_kpa"]]
 
@@ -39,7 +40,10 @@ for sc, grp in res.groupby("scenario", sort=False):
             lag[sc][navn] = json.loads(re.sub(r"(\d+\.\d{5})\d+", r"\1", gpd.GeoDataFrame(geometry=g).to_json()))
 
 L = lambda g: json.loads(re.sub(r"(\d+\.\d{5})\d+", r"\1", g.to_crs(4326).to_json())) if len(g) else {"type": "FeatureCollection", "features": []}
-los4 = L(los[["lid", "areal_m2", "z_middel", "helning", "geometry"]])
+los4 = L(los[[c for c in ["lid", "kilde_id", "objectid", "areal_m2", "z_middel", "helning", "d0_polygon", "geometry"] if c in los.columns]])
+lop4 = L(lop)
+if "kilde_id" in los.columns:  # vis kilde-ID (Respons/SVV) i tabellen
+    res = res.merge(los[["lid", "objectid"]].astype(str), on="lid", how="left")
 veg4 = L(veg)
 omr = j["omrade"]
 
@@ -70,7 +74,16 @@ t1 = tabell(oppsum, [("scenario", "Scenario"), ("kjoringer", "Løsneområder"), 
             [(f"m{k}", f"Vegmeter ≥ {k} kPa") for k in vs["trykk_kpa"]])
 t2 = tabell(res, [("lid", "Løsneområde"), ("scenario", "Scenario"), ("d0", "d₀ [m]"), ("areal_m2", "Areal [m²]"),
                   ("volum_m3", "Volum [m³]"), ("naar_veg", "Når vegen"), ("veg_m", "Vegmeter"),
-                  ("maks_pft_veg", "Maks pft veg [m]"), ("maks_ppr_veg", "Maks ppr veg [kPa]"), ("avstand_veg_m", "Avstand til veg [m]")])
+                  ("maks_pft_veg", "Maks pft veg [m]"), ("maks_ppr_veg", "Maks ppr veg [kPa]"), ("avstand_veg_m", "Avstand til veg [m]")]
+            + ([("objectid", "OBJECTID")] if "objectid" in res.columns else [])
+            + ([("z_min_pft", "Laveste z pft [moh]")] if "z_min_pft" in res.columns else []))
+t_lop = ""
+if "dz_utlop_m" in res.columns:
+    t_lop = ("<h2>Sammenligning med Respons-skredløp</h2><p class='mute'>Nærmeste skredløp innen 200 m fra løsneområdet. "
+             "Δz = laveste terrenghøyde med pft over terskel − ZMIN i Respons. Negativ Δz: simuleringen går lenger ned enn skredløpet.</p>"
+             + tabell(res[res.skredlop_id.notna()], [("lid", "Løsneområde"), ("scenario", "Scenario"), ("d0", "d₀ [m]"),
+                      ("skredlop_navn", "Skredløp"), ("skredlop_zmin", "ZMIN Respons [moh]"), ("z_min_pft", "Laveste z simulert [moh]"),
+                      ("dz_utlop_m", "Δz [m]")]))
 t3 = ""
 if len(ens):
     e = ens.groupby(["lid", "scenario"], sort=False).agg(medlemmer=("medlem", "size"), d0_min=("d0", "min"), d0_maks=("d0", "max"),
@@ -90,7 +103,7 @@ if k:
 
 forb = "".join(f"<li>{html.escape(f)}</li>" for f in meta["forbehold"])
 modus = {"eva": "A – ekstremverdi + Salm", "direkte": "B – direkte d₀", "hesselbach": "C – Hesselbach (EAWS-størrelse, 1 m)"}[j["scenario"]["modus"]]
-data = json.dumps(dict(lag=lag, los=los4, veg=veg4, omr=omr), ensure_ascii=False)
+data = json.dumps(dict(lag=lag, los=los4, veg=veg4, omr=omr, lop=lop4), ensure_ascii=False)
 
 side = f"""<!doctype html><html lang="no"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AvaFrame veg – {html.escape(j['navn'])}</title>
@@ -113,10 +126,11 @@ th:first-child,td:first-child,th:nth-child(2),td:nth-child(2){{text-align:left}}
 <h2>Kart per scenario</h2>
 <div class="knapper" id="knapper"></div>
 <div id="map"></div>
-<div class="mute">Magenta: løsneområder. Svart: veg (NVDB). Blått: strømningshøyde over terskel; gult/oransje/rødt: trykk ≥ {', '.join(map(str, vs['trykk_kpa']))} kPa.</div>
+<div class="mute">Magenta: løsneområder. Svart: veg (NVDB). Rød stiplet: skredløp fra Respons. Blått: strømningshøyde over terskel; gult/oransje/rødt: trykk ≥ {', '.join(map(str, vs['trykk_kpa']))} kPa.</div>
 <h2>Oppsummering per scenario</h2><div class="tw">{t1}</div>
 {klima}
 <h2>Per løsneområde og scenario</h2><div class="tw">{t2}</div>
+{t_lop}
 {t3}
 <h2>Forbehold</h2><ul class="mute">{forb}</ul>
 <script>
@@ -130,8 +144,9 @@ const farger=['#2b7bba','#f2c14e','#e8833a','#c0392b'];
 let aktive=[];
 function vis(sc){{aktive.forEach(l=>map.removeLayer(l));aktive=[];
  Object.entries(D.lag[sc]||{{}}).forEach(([n,g],i)=>{{aktive.push(L.geoJSON(g,{{style:{{color:farger[i%4],weight:0,fillOpacity:i?0.55:0.35}}}}).bindTooltip(n).addTo(map))}});
- aktive.push(L.geoJSON(D.los,{{style:{{color:'#b5179e',weight:1.2,fillOpacity:.1}},onEachFeature:(f,l)=>l.bindTooltip(`${{f.properties.lid}}: ${{f.properties.areal_m2}} m², ${{f.properties.z_middel}} moh, ${{f.properties.helning}}°`)}}).addTo(map));
+ aktive.push(L.geoJSON(D.los,{{style:{{color:'#b5179e',weight:1.2,fillOpacity:.1}},onEachFeature:(f,l)=>l.bindTooltip(`${{f.properties.lid}}${{f.properties.objectid?' (OBJECTID '+f.properties.objectid+')':''}}: ${{f.properties.areal_m2}} m², ${{f.properties.z_middel}} moh, ${{f.properties.helning}}°`)}}).addTo(map));
  aktive.push(L.geoJSON(D.veg,{{style:{{color:'#000',weight:3}}}}).addTo(map));
+ aktive.push(L.geoJSON(D.lop,{{style:{{color:'#d00',weight:2,dashArray:'6 4'}},onEachFeature:(f,l)=>l.bindTooltip(`Skredløp ${{f.properties.navn||''}} (ZMIN ${{f.properties.zmin??'–'}} moh)`)}}).addTo(map));
  document.querySelectorAll('#knapper button').forEach(b=>b.classList.toggle('aktiv',b.dataset.sc===sc))}}
 Object.keys(D.lag).forEach(sc=>{{const b=document.createElement('button');b.textContent=sc;b.dataset.sc=sc;b.onclick=()=>vis(sc);document.getElementById('knapper').appendChild(b)}});
 vis(Object.keys(D.lag)[0]);
