@@ -747,6 +747,7 @@ button:disabled{opacity:.45;cursor:not-allowed}
 </select>
 <label><input type="checkbox" id="vnve"> Vis NVE aktsomhetskart snøskred (S2) i kartet</label>
 <div id="v_nve"><label><input type="checkbox" id="skog" checked> Med skogeffekt</label></div>
+<div class="rad"><label><input type="checkbox" id="vbratt"> Vis NVE bratthet snøskred (klasser 0–90°) i kartet</label> <label>Gjennomsikt. <input type="range" id="brattop" min="20" max="100" value="60" style="width:80px"></label></div>
 <div id="v_tegn" class="skjult"><div class="mute">Velg «løsneområde» under Område, og tegn polygonene inne i simuleringsområdet.</div>
  <div id="tegninfo" class="mute">Ingen løsneområder tegnet.</div><button type="button" id="slettlosne" style="background:transparent;color:var(--acc);border:1px solid var(--acc);padding:4px 8px;margin-top:4px">Slett tegnede løsneområder</button></div>
 <div id="v_respons" class="skjult">
@@ -855,6 +856,7 @@ C:\DATA\avaframe-veg_lokal\avaframe-veg   verktøyet (kjor_jobb.py, lag_rapport.
 <table>
 <tr><th>Kilde</th><th>Hva</th><th>Merk</th></tr>
 <tr><td>NVE S2</td><td>Aktsomhetskart snøskred, løsneområder med eller uten skogeffekt</td><td>Store polygoner (opptil ca. 0,6 km²). NVEs egen d₀ og V₀ følger med til sammenligning.</td></tr>
+<tr><td>NVE bratthet</td><td>Kartlag «Bratthet_snoskred» (NVE, tjenesten Bratthet): helning i klassene 0–27, 27–30, 30–35, 35–40, 40–45, 45–50 og 50–90°</td><td>Bare visning i kartet (av/på og gjennomsiktighet), brukes ikke i simuleringen. Klassegrenser er hentet fra tjenestens legende; NVEs metadata om DTM og beregningsgrunnlag er ikke kontrollert.</td></tr>
 <tr><td>Tegn</td><td>Du tegner polygonene i kartet</td><td>Lagres som «egne» i jobbfila.</td></tr>
 <tr><td>Egne (GeoJSON)</td><td>Opplastet fil, EPSG:4326 eller 25833</td><td>Feltet <code>thickness</code> kan brukes som d₀.</td></tr>
 <tr><td>SVV</td><td>SVVs digitaliserte løsneområder i repoet (data/svv_losneomrader.csv)</td><td>Delvis dekning. d₀ = VOLUM/areal · cos ψ.</td></tr>
@@ -981,7 +983,8 @@ const map=L.map('map').setView([61.5,8.5],7);
 const topo=L.tileLayer('https://cache.kartverket.no/v1/wmts/1.0.0/topo/default/webmercator/{z}/{y}/{x}.png',{maxZoom:18,attribution:'© Kartverket'}).addTo(map);
 const osm=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'});
 const losne=L.tileLayer.wms('https://kart.nve.no/enterprise/services/SnoskredAktsomhetLosneOmr/MapServer/WMSServer',{layers:'Losneomr_S2_snoskred_m_skogeffekt',format:'image/png',transparent:true,opacity:.7,attribution:'NVE'});
-L.control.layers({'Kartverket topo':topo,'OpenStreetMap':osm},{'NVE løsneområder snøskred (S2)':losne}).addTo(map);
+const bratt=L.tileLayer.wms('https://kart.nve.no/enterprise/services/Bratthet/MapServer/WMSServer',{layers:'Bratthet_snoskred',format:'image/png',transparent:true,opacity:.6,attribution:'NVE Bratthet (snøskred)'});
+L.control.layers({'Kartverket topo':topo,'OpenStreetMap':osm},{'NVE løsneområder snøskred (S2)':losne,'NVE bratthet snøskred':bratt}).addTo(map);
 L.control.scale({imperial:false}).addTo(map);
 const tegnet=new L.FeatureGroup().addTo(map), losneTegnet=new L.FeatureGroup().addTo(map), egne=L.geoJSON(null,{style:{color:'#b5179e',weight:1}}).addTo(map);
 map.addControl(new L.Control.Draw({draw:{polygon:{allowIntersection:false,showArea:true},rectangle:true,polyline:false,circle:false,marker:false,circlemarker:false},edit:{featureGroup:tegnet}}));
@@ -1003,7 +1006,9 @@ function vis(){const k=$('kilde').value;$('v_nve').classList.toggle('skjult',k!=
  const m=$('modus').value;['eva','direkte','hesselbach'].forEach(x=>$('m_'+x).classList.toggle('skjult',m!==x));
  if($('kilde').value==='nve'&&!map.hasLayer(losne)){losne.addTo(map);$('vnve').checked=true}sjekk()}
 $('vnve').onchange=()=>{$('vnve').checked?losne.addTo(map):map.removeLayer(losne)};
-map.on('overlayadd overlayremove',()=>{$('vnve').checked=map.hasLayer(losne)});
+$('vbratt').onchange=()=>{$('vbratt').checked?bratt.addTo(map):map.removeLayer(bratt)};
+$('brattop').oninput=()=>bratt.setOpacity(+$('brattop').value/100);
+map.on('overlayadd overlayremove',()=>{$('vnve').checked=map.hasLayer(losne);$('vbratt').checked=map.hasLayer(bratt)});
 function visFane(f){const m=f==='manual';if(f==='manual'){const p=$('manual');p.classList.toggle('skjult');if(!p.classList.contains('skjult')&&!$('manualramme').srcdoc)$('manualramme').srcdoc=$('manualkilde').textContent;$('tManual').classList.toggle('aktiv',!p.classList.contains('skjult'))}
  else{const res=f==='res';$('map').classList.toggle('skjult',res);$('side').classList.toggle('skjult',res);$('resvis').classList.toggle('skjult',!res);$('tJobb').classList.toggle('aktiv',!res);$('tRes').classList.toggle('aktiv',res)}
  setTimeout(()=>map.invalidateSize(),50)}
