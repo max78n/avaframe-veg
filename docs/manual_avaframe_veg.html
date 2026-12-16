@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="no"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AvaFrame veg – manual</title>
+<style>
+:root{--bg:#fff;--ink:#1d2329;--mute:#5b6670;--line:#d9dcdf;--acc:#1f5f8b;--kode:#f2f4f6}
+@media (prefers-color-scheme:dark){:root{--bg:#16191c;--ink:#e6e8ea;--mute:#9aa4ad;--line:#343a40;--acc:#6fb0dd;--kode:#20252a}}
+body{margin:0 auto;max-width:900px;padding:20px 18px 60px;font:15px/1.55 system-ui,Segoe UI,Arial,sans-serif;background:var(--bg);color:var(--ink)}
+h1{font-size:24px;margin:0 0 4px}h2{font-size:19px;margin:34px 0 6px;border-top:1px solid var(--line);padding-top:16px}h3{font-size:15.5px;margin:20px 0 4px}
+.mute{color:var(--mute);font-size:13px}
+code,pre{font:13px/1.45 Consolas,Menlo,monospace;background:var(--kode);border-radius:4px}code{padding:1px 4px}pre{padding:10px 12px;overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:13.5px;margin:8px 0}th,td{border-bottom:1px solid var(--line);padding:5px 8px;text-align:left;vertical-align:top}th{color:var(--mute);font-weight:600}
+.merk{border-left:3px solid var(--acc);padding:2px 12px;margin:10px 0;background:var(--kode)}
+nav a{color:var(--acc);text-decoration:none;margin-right:12px}
+li{margin:3px 0}
+</style></head><body>
+<h1>AvaFrame veg – manual</h1>
+<div class="mute">Utkast 16.12.2026. Gjelder verktøyet i github.com/max78n/avaframe-veg (com1DFA, AvaFrame 2.2.1). Oppsett: lokal kjøring med QGIS-Python på jobbmaskinen.</div>
+<nav class="mute" style="margin-top:10px"><a href="#oversikt">Oversikt</a><a href="#oppsett">Oppsett</a><a href="#s1">1 Løsneområder</a><a href="#s2">2 Bruddhøyde</a><a href="#s3">3 Simulering</a><a href="#s4">4 Vegsjekk</a><a href="#s5">5 Ensemble</a><a href="#s6">6 Kjøring</a><a href="#s7">7 Rapport</a><a href="#feil">Feilsøking</a><a href="#forbehold">Forbehold</a></nav>
+
+<h2 id="oversikt">Oversikt</h2>
+<ol>
+<li><b>Definer løsneområder</b> (kilde og utvalg) og simuleringsområde, i kartsiden.</li>
+<li><b>Velg bruddhøyde d₀</b> (scenario): ekstremverdi, direkte, eller Hesselbach.</li>
+<li><b>Velg simuleringsparametere</b>: celle, friksjon, tEnd.</li>
+<li><b>Vegsjekk</b>: terskler for når skredet regnes å nå vegen.</li>
+<li><b>Ensemble</b> for baner nær veg (valgfritt).</li>
+<li>Lagre <b>jobbfil</b>, legg inn stier, <b>kjør</b>.</li>
+<li><b>Rapport</b>: kart per scenario, vegsjekk, tabeller, GeoTIFF.</li>
+</ol>
+<div class="merk">Resultatene er <b>scenarioer</b>, ikke skredsannsynlighet. Returperioden T gjelder lasten (3-døgns nysnø), ikke skred ved vegen.</div>
+
+<h2 id="oppsett">Oppsett og mapper</h2>
+<pre>C:\DATA\avaframe\respons        Respons-eksport (CSV eller zip), bare lokalt
+C:\DATA\avaframe\jobber         jobbfiler (.json) fra kartsiden
+C:\DATA\avaframe\resultater     resultatmapper, én per jobb
+C:\DATA\avaframe-veg_lokal\avaframe-veg   verktøyet (kjor_jobb.py, lag_rapport.py, kartside\)</pre>
+<ul>
+<li>Kjør alt fra <b>OSGeo4W Shell</b> (følger med QGIS), i verktøymappa: <code>cd /d C:\DATA\avaframe-veg_lokal\avaframe-veg</code></li>
+<li>Maskinen må nå <code>wcs.geonorge.no</code> (DTM), <code>nvdbapiles.atlas.vegvesen.no</code> (veg), <code>gts.nve.no</code> (seNorge, modus A) og <code>kart.nve.no</code> (NVE-løsneområder).</li>
+<li><b>Jobbfiler med Respons-stier skal aldri ligge i GitHub-repoet.</b> Repoet er offentlig, og jobber der starter GitHub Actions, som avviser Respons.</li>
+</ul>
+
+<h2 id="s1">Steg 1 – Løsneområder og område</h2>
+<p>Åpne <code>kartside\avaframe_veg_jobb.html</code> med dobbeltklikk. Kartet er kun for å lage jobbfila. Selve beregningen skjer i Python.</p>
+<h3>Simuleringsområde og løsneområde (tegneverktøyet)</h3>
+<ul>
+<li><b>Simuleringsområde</b>: rammen rundt jobben. Veg og løsneområder hentes og kjøres bare innenfor. Må tegnes, unntatt ved Respons med valgte ID-er (da lages området rundt dem, +200 m).</li>
+<li><b>Løsneområde</b>: velges bare når du tegner egne løsneområder (kilde «Tegn løsneområder i kartet»).</li>
+</ul>
+<h3>Kilde til løsneområder</h3>
+<table>
+<tr><th>Kilde</th><th>Hva</th><th>Merk</th></tr>
+<tr><td>NVE S2</td><td>Aktsomhetskart snøskred, løsneområder med eller uten skogeffekt</td><td>Store polygoner (opptil ca. 0,6 km²). NVEs egen d₀ og V₀ følger med til sammenligning.</td></tr>
+<tr><td>Tegn</td><td>Du tegner polygonene i kartet</td><td>Lagres som «egne» i jobbfila.</td></tr>
+<tr><td>Egne (GeoJSON)</td><td>Opplastet fil, EPSG:4326 eller 25833</td><td>Feltet <code>thickness</code> kan brukes som d₀.</td></tr>
+<tr><td>SVV</td><td>SVVs digitaliserte løsneområder i repoet (data/svv_losneomrader.csv)</td><td>Delvis dekning. d₀ = VOLUM/areal · cos ψ.</td></tr>
+<tr><td>Respons</td><td>Eksport fra Respons: CSV eller zip (CSV, shapefil, GeoPackage, GeoJSON, FileGDB)</td><td>Se under. Kjøres bare lokalt.</td></tr>
+<tr><td>PRA</td><td>Veitinger et al. (2016) fra 2 m DTM</td><td>Mange polygoner gir lang kjøretid: hold området lite.</td></tr>
+</table>
+<h3>Respons-eksport</h3>
+<ol>
+<li>Velg kilde «Respons-løsneområder». Åpne <code>Løsneområder.csv</code> og (valgfritt) <code>Skredløp.csv</code> i feltet for Respons-eksport. Filene leses bare i nettleseren og lastes ikke opp.</li>
+<li>Kryss av de løsneområdene som skal kjøres, eller klikk på dem i kartet. Ingen valgte = alle innenfor simuleringsområdet. «Sett område rundt valgte» lager et område med 200 m buffer.</li>
+<li>Skredløp (linjer) vises rød stiplet og brukes til å sammenligne simulert utløp med ZMIN i Respons.</li>
+</ol>
+<ul>
+<li>Respons-CSV har geometri som WKT i lon/lat (EPSG:4326), selv om <code>COORDSYS</code> sier UTM 33. Verktøyet regner ut fra koordinatene og går om til EPSG:25833.</li>
+<li>ID-ene i jobbfila (<code>respons_id</code>) er <code>ID_LOSNEOMRADE</code> eller <code>OBJECTID</code>.</li>
+<li>Verktøyet lager egne nummer L001, L002 … i kjøringen. I rapporten vises OBJECTID ved siden av for kobling til Respons.</li>
+</ul>
+<h3>Minste areal [m²]</h3>
+<p>Standard 500 m². Løsneområder mindre enn dette droppes. Polygoner deles først i enkeltpolygoner, og hull fjernes. Et Respons-område du har valgt, men som er mindre enn grensen, forsvinner stille: senk grensen om du vil beholde små områder. Jobbfila har også <code>maks_losneomrader</code> (200): over dette avbrytes kjøringen.</p>
+
+<h2 id="s2">Steg 2 – Scenario (bruddhøyde d₀)</h2>
+<p>d₀ er bruddhøyden <b>normalt på terrenget</b> (relTh i com1DFA), i meter. Én simulering kjøres per løsneområde og scenario.</p>
+<table>
+<tr><th>Modus</th><th>Hvordan d₀ fastsettes</th><th>Parametere</th></tr>
+<tr><td><b>A – ekstremverdi + Salm</b></td><td>Årsmaks 3-døgns nysnø (seNorge <code>sdfsw3d</code>) i nærmeste landcelle til arealvektet sentrum av løsneområdene. Gumbel (MLE) gir returnivå ΔHS₃ for T; GEV med ξ = 0,028–0,062 vises som bånd. d₀ = (ΔHS₃ + g · Δz/100 m) · f(ψ), f(ψ) = 0,291 / (sin ψ − 0,202 cos ψ) (Salm et al. 1990). ψ er middelhelning og Δz er løsneområdets middelhøyde minus cellehøyden.</td><td>T (10, 30, 100, 300, 1000 år), høydegradient g (standard 0,05 m per 100 m), valgfritt <code>klimapunkt</code> i jobbfila.</td></tr>
+<tr><td><b>B – direkte d₀</b></td><td>Du setter d₀ [m]. Avkrysning «Bruk d₀ fra løsneområdet» bruker kildens verdi der den finnes: Respons/SVV: VOLUM_M3_FLAKSKRED / horisontalt areal · cos ψ (VOLUM = horisontalt areal × maks 3-døgns nysnø); egne: <code>thickness</code>. Feltet over brukes ellers.</td><td>d₀ for alle, eller per løsneområde i jobbfila: <code>"d0": {"L001": 1.2, "L002": 0.9}</code>.</td></tr>
+<tr><td><b>C – Hesselbach</b></td><td>EAWS-størrelse 1–5 med fast dybde 1 m. Areal = volum / 1 m, med volum 10², 10³, 10⁴, 10⁵, 10⁶ m³ (størrelsesorden, kan endres i jobbfila). Den øverste delen av løsneområdet brukes. Hele løsneområdet er øvre grense, og begrenset areal flagges.</td><td>Størrelser (standard 2–4), <code>hesselbach_dybde</code> (1 m).</td></tr>
+</table>
+<div class="merk"><b>Husk:</b> T er returperioden til <b>lasten</b> (nysnø på tre døgn). Den sier ikke noe om hvor ofte skredet når vegen. Returnivå ved T ≥ 300 år er ekstrapolert fra ca. 65 år seNorge-data. Salm-gradient og f(ψ) følger sveitsisk praksis og er ikke kalibrert for Norge. Modusene gir ingen sannsynlighet.</div>
+<p><b>Valg i praksis:</b> A når du skal knytte bruddhøyde til returperioder på lasten. B når du vil teste en kjent eller observert bruddhøyde (for eksempel fra Respons, regObs eller feltarbeid), og for kalibrering mot hendelser. C når du vil se spenn i størrelse uten å velge T.</p>
+
+<h2 id="s3">Steg 3 – Simuleringsparametere</h2>
+<table>
+<tr><th>Parameter (jobbfil)</th><th>Standard</th><th>Betydning</th></tr>
+<tr><td><b>Celle</b> [m] (<code>celle</code>)</td><td>5</td><td>Beregningscelle i com1DFA (meshCellSize). Valg i kartsiden: 2, 5, 10 m. DTM hentes i 1 m og midles til denne cellestørrelsen. Mindre celle gir mer terrengdetalj (renner, rygger, vegskjæringer) men mye lengre kjøretid og mer minne. 10 m er greit til rask test, 5 m er standard for kjøring, 2 m bare for små områder.</td></tr>
+<tr><td><b>Friksjon</b> (<code>friksjon</code>)</td><td>samosATAuto</td><td>Friksjonsmodell i com1DFA. <code>samosAT</code>: standardoppsett (μ = 0,155). <code>samosATMedium</code>: oppsett for løsnevolum &lt; 60 000 m³ (μ = 0,17). <code>samosATSmall</code>: for &lt; 25 000 m³ (μ = 0,22). <code>samosATAuto</code> velger mellom disse etter løsnevolum. Parametrene er kalibrert for alpine forhold, ikke for norske. Våtsnø/sørpe dekkes ikke av disse.</td></tr>
+<tr><td><b>tEnd</b> [s] (<code>tend</code>)</td><td>400</td><td>Maksimal simulert tid. Simuleringen stopper tidligere hvis stoppkriteriet i AvaFrame (kinetisk energi) nås. Er tEnd for lav for lange baner, kuttes utløpet. Se om pft/ppr-feltene i resultatet ser avskåret ut, og øk verdien om så.</td></tr>
+<tr><td><b>DTM-oppløsning</b> (<code>dtm_res</code>)</td><td>1</td><td>Oppløsning på nedlastet DTM [m] (Kartverket nasjonal høydemodell). Bare i jobbfila.</td></tr>
+<tr><td><b>Buffer</b> (<code>buffer_m</code>)</td><td>1500</td><td>Hvor langt rundt løsneområdet terrengmodellen klippes [m]. Må dekke hele forventet utløp. Bare i jobbfila.</td></tr>
+<tr><td><b>Parallell</b> (<code>parallell</code>, <code>ncpu</code>)</td><td>alle kjerner, 1</td><td>Antall simuleringer som kjøres samtidig (én prosess per simulering). Reduser <code>parallell</code> til 2–4 om maskinen går tom for minne. Bare i jobbfila.</td></tr>
+</table>
+
+<h2 id="s4">Steg 4 – Vegsjekk</h2>
+<ul>
+<li><b>pft-terskel</b> (<code>pft_terskel</code>, standard 0,05 m): skredet regnes å nå vegen når strømningshøyden pft er over terskelen på veglinja. Veglinja hentes fra NVDB (kategori E, R, F, K; <code>vegkategorier</code>) og punktsettes hver 1 m.</li>
+<li><b>Trykkgrenser</b> (<code>trykk_kpa</code>, standard 1, 10, 30 kPa): for hver grense rapporteres vegmeter med peak-trykk (ppr) over grensen.</li>
+<li>Resultat per kjøring: når vegen (ja/nei), vegmeter, maks pft og ppr på veg, og avstand fra skredfotavtrykket til vegen.</li>
+</ul>
+
+<h2 id="s5">Steg 5 – Ensemble</h2>
+<ul>
+<li><b>Ensemble</b> (<code>pa</code>): kjøres bare for baner som når vegen eller kommer nærmere enn <b>«Nær veg»</b> (<code>naer_veg_m</code>, standard 50 m). Medlemmer (<code>medlemmer</code>, standard 10; Latin hypercube) varierer bare d₀.</li>
+<li>Modus A: d₀ trekkes fra en bootstrap-fordeling av Gumbel-returnivået. Modus B: ±20 % jevn fordeling (antakelse). Modus C: ikke ensemble.</li>
+<li>«Andel som når vegen» beskriver usikkerhet i d₀ gitt scenarioet. Det er <b>ikke</b> en sannsynlighet. Friksjon varieres ikke.</li>
+<li>Ensemble øker kjøretiden mye (bane × medlemmer). Slå det av for rask test, eller sett <code>"pa": false</code>.</li>
+</ul>
+
+<h2 id="s6">Steg 6 – Lagre jobbfil og kjør</h2>
+<ol>
+<li>I kartsiden: «Last ned jobbfil». Flytt <code>jobb_NAVN.json</code> fra Nedlastinger til <code>C:\DATA\avaframe\jobber</code>.</li>
+<li>Åpne jobbfila i VS Code. Er kilden Respons, sett hele stier med skråstrek:<pre>"respons_sti": ["C:/DATA/avaframe/respons/Løsneområder.csv", "C:/DATA/avaframe/respons/Skredløp.csv"],</pre>Kontroller at JSON er gyldig: komma mellom elementer, ingen komma etter siste, ingen løse <code>],</code>.</li>
+<li>Rask test (to simuleringer):<pre>cd /d C:\DATA\avaframe-veg_lokal\avaframe-veg
+python kjor_jobb.py C:\DATA\avaframe\jobber\jobb_NAVN.json C:\DATA\avaframe\resultater\NAVN --maks 2</pre></li>
+<li>Full kjøring: samme kommando uten <code>--maks 2</code>. Kjøringen gjenopptas hvis den avbrytes: ferdige simuleringer i resultatmappa gjenbrukes.</li>
+<li>Rapport:<pre>python lag_rapport.py C:\DATA\avaframe\resultater\NAVN</pre>Åpne <code>rapport.html</code> med dobbeltklikk.</li>
+</ol>
+<p class="mute">Kjøretid: en simulering med 10 m celle tok ca. 10 s i test. Ensemble og små celler gir flere minutter per bane. Modus A med fem T-verdier gir fem simuleringer per løsneområde.</p>
+
+<h2 id="s7">Steg 7 – Rapport og resultater</h2>
+<h3>Resultatmappa</h3>
+<table>
+<tr><th>Fil</th><th>Innhold</th></tr>
+<tr><td><code>rapport.html</code></td><td>Kart per scenario (løsneområder magenta, veg svart, skredløp rød stiplet, pft og trykkklasser), oppsummering, tabell per løsneområde og scenario, ekstremverdier (modus A), sammenligning med Respons-skredløp, ensemble, forbehold.</td></tr>
+<tr><td><code>resultat.csv</code></td><td>Én rad per simulering: d₀, areal, volum, når veg, vegmeter, maks pft og ppr på veg, avstand til veg, laveste terrenghøyde med pft over terskel (<code>z_min_pft</code>), og for Respons: <code>skredlop_zmin</code> og <code>dz_utlop_m</code>.</td></tr>
+<tr><td><code>scenarioer.csv</code>, <code>losneomrader.geojson</code>, <code>veg.geojson</code>, <code>skredlop.geojson</code></td><td>Scenarioer, løsneområder med L-nummer og kilde-ID, veglinje, Respons-skredløp (EPSG:25833).</td></tr>
+<tr><td><code>ensemble.csv</code>, <code>vegpunkter_ensemble.csv</code></td><td>Ensemble-medlemmer og andel som når vegen per vegpunkt.</td></tr>
+<tr><td><code>meta.json</code></td><td>Jobbinnstillinger, AvaFrame-versjon, kjøretid, forbehold. Ta vare på den sammen med jobbfila.</td></tr>
+<tr><td><code>arbeid\sim\&lt;L-nr&gt;_&lt;scenario&gt;\pft.tif, ppr.tif, pfv.tif</code></td><td>Rastere (GeoTIFF, EPSG:25833): strømningshøyde [m], trykk [kPa], hastighet [m/s]. Åpnes direkte i QGIS og ArcGIS Pro.</td></tr>
+</table>
+<h3>Slik leser du rapporten</h3>
+<ul>
+<li>Sjekk først at løsneområdene ligger der du forventer, og at d₀ stemmer med det du valgte.</li>
+<li><b>Δz mot skredløp</b> (Respons): negativ Δz betyr at simuleringen går lenger ned enn ZMIN i skredløpet. Det er en enkel kontroll, ikke en kalibrering.</li>
+<li>Se på kartet om utløpet er avskåret (tEnd, buffer) eller følger renner som er feil på grunn av celle.</li>
+<li>Ved flere T: sammenlign hvordan vegmeter og maks trykk endrer seg med T. Det er endring i <i>last</i>, ikke i hyppighet av skred.</li>
+</ul>
+
+<h2>Videre bruk</h2>
+<ol>
+<li><b>Dokumentasjon:</b> lagre jobbfila og <code>meta.json</code> sammen med resultatene. Notér AvaFrame-versjon (2.2.1), friksjon og celle i rapporter.</li>
+<li><b>Sammenligning med hendelser:</b> bruk modus B med observert bruddhøyde og sammenlign utløp og vegmeter. Gjør det før du stoler på modus A.</li>
+<li><b>Oppfølging:</b> ved endring i løsneområder: ny jobbfil, ny kjøring. Ikke rediger resultatmapper for hånd.</li>
+<li><b>Deling:</b> rapport og rastere fra Respons-jobber er interne. Ikke legg dem i det offentlige repoet.</li>
+</ol>
+
+<h2 id="feil">Feilsøking (feil som er sett)</h2>
+<table>
+<tr><th>Melding</th><th>Årsak og tiltak</th></tr>
+<tr><td><code>Python ble ikke funnet</code></td><td>Windows har ikke Python. Bruk OSGeo4W Shell (QGIS).</td></tr>
+<tr><td><code>Systemet finner ikke angitt bane</code> ved <code>cd /d</code></td><td>Mappa er ikke pakket ut, eller stien er feil. Kopier stien fra adressefeltet i Utforsker.</td></tr>
+<tr><td><code>FileNotFoundError … Løsneområder.csv</code></td><td>Filnavnet i <code>respons_sti</code> stemmer ikke med filen i mappa. Sjekk stavemåte og filtype.</td></tr>
+<tr><td>JSON-feil i jobbfila (<code>Expecting value</code> e.l.)</td><td>Ugyldig JSON, ofte et komma eller en parentes for mye. Lim innholdet i en JSON-validator, eller sjekk linja som feilmeldingen peker på.</td></tr>
+<tr><td><code>replace_substring_regex</code> (pyarrow)</td><td>Gammel pyarrow i QGIS. Rettet i verktøyet (hent nyeste filer fra repoet).</td></tr>
+<tr><td><code>RuntimeError … bootstrapping phase</code></td><td>Windows startet parallelle prosesser uten main-vakt i <code>kjor_jobb.py</code>. Rettet (hent nyeste fil).</td></tr>
+<tr><td><code>CPLE_AppDefined … EPSG:25833 got from GeoTIFF keys</code></td><td>GDAL-advarsel. Kan ignoreres.</td></tr>
+<tr><td><code>Ingen løsneområder i området</code></td><td>Simuleringsområdet dekker ikke de valgte løsneområdene, eller de er mindre enn minste areal.</td></tr>
+<tr><td>Kjøringen går tom for minne</td><td>Sett <code>"parallell": 2</code> i <code>simulering</code>, eller bruk større celle.</td></tr>
+<tr><td>.bat-filer forsvinner</td><td>Sperres trolig av virusprogram. Bruk kommandoene i OSGeo4W Shell.</td></tr>
+</table>
+
+<h2 id="forbehold">Forbehold</h2>
+<ul>
+<li>Resultatene er scenarioer. T gjelder lasten, ikke skred ved vegen. N200 tabell 1.7-1 (ÅDT-styrt skredsannsynlighet) er en egen vurdering og er ikke koblet inn.</li>
+<li>Friksjonsparametrene (samosAT, samosATAuto) og Salm-parametrene er kalibrert for alpine forhold og ikke for Norge. Verktøyet er ikke validert mot norske hendelser.</li>
+<li>Lastkoblingen i modus A dekker ikke våtsnø-, sørpe- og pulverskred, og com1DFA modellerer ikke pulverskred.</li>
+<li>Ensemblet varierer bare d₀.</li>
+<li>Utløpet påvirkes av terrengmodellens oppløsning og celle, tEnd og buffer. Sjekk alltid at utløpet ikke er avskåret.</li>
+</ul>
+</body></html>
