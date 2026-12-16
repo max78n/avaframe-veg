@@ -26,8 +26,9 @@ def vektoriser(tif, terskel):
     return geoms
 
 
-if "status" in res.columns:  # modus C: UL-rader har ingen simulering
-    res["naar_veg"] = res["naar_veg"].fillna(False).astype(bool)
+res_ul = res[res["status"] == "UL"] if "status" in res.columns else res.iloc[0:0]  # modus C: UL-rader er ikke simulert
+res_all = res
+res = res[res["status"] != "UL"].copy() if "status" in res.columns else res
 lag = {}
 for sc, grp in res.groupby("scenario", sort=False):
     lag[sc] = {}
@@ -83,9 +84,9 @@ t2 = tabell(res, [("lid", "Løsneområde"), ("scenario", "Scenario"), ("d0", "d�
             + ([("z_min_pft", "Laveste z pft [moh]")] if "z_min_pft" in res.columns else []))
 t_mat = ""
 if "status" in res.columns:
-    mat = res.pivot_table(index="lid", columns="storrelse", values="status", aggfunc="first").reset_index()
+    mat = res_all.pivot_table(index="lid", columns="storrelse", values="status", aggfunc="first").reset_index()
     mat.columns = ["lid"] + [f"A{int(c)}" for c in mat.columns[1:]]
-    am = res.groupby("lid")["a_max"].first().reset_index()
+    am = res_all.groupby("lid")["a_max"].first().reset_index()
     mat = mat.merge(am, on="lid")
     t_mat = ("<h2>Størrelsesmatrise per løsneområde</h2><p class='mute'>UL: løsneområdet kan ikke gi størrelsen (areal × "
              f"{j['scenario']['hesselbach_dybde']:g} m < løsnevolum 20·5<sup>A</sup>). NIV: når ikke vegen. NV: når vegen. "

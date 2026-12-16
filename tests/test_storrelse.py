@@ -70,3 +70,15 @@ def test_ov_utlop_matrise(tmp_path):
     m = K.storrelsematrise(res, sc, {})
     assert list(m.status) == ["NIV", "OV", "UL"]
     assert m.loc[1, "A_trykk_veg"] > 3.0 and m.loc[1, "A_maks"] >= 3.0
+
+
+def test_hesselbach_geom_sammenhengende(tmp_path):
+    from shapely.geometry import box
+    from avaveg import kjor as K
+    n = 100; yy, xx = np.mgrid[0:n, 0:n]
+    z = 1000 - np.hypot(yy - 20, xx - 30) * 3.0 + np.where(np.hypot(yy - 70, xx - 70) < 4, 100, 0)  # topp + isolert topp
+    _raster(tmp_path / "dtm.tif", z, cs=5.0)
+    geom = box(300000, 6801000 - 500, 300500, 6801000)
+    g = K.hesselbach_geom(geom, 2500.0, str(tmp_path / "dtm.tif"))
+    assert 2500 <= g.area <= 2500 * 1.3
+    assert g.bounds[2] < 300000 + 300  # ikke med den isolerte toppen langt unna

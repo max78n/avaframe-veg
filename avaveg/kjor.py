@@ -145,15 +145,34 @@ def scenarioer(j, g, arbeid):
 
 
 def hesselbach_geom(geom, areal, dtm5):
-    """Øverste del av løsneområdet (høyeste celler først) til arealet er nådd."""
+    """Øverste, sammenhengende del av løsneområdet: cellene over en høydeterskel som henger sammen med høyeste celle,
+    terskelen senkes til arealet er nådd (litt over målet, én celle-rad)."""
+    from scipy import ndimage
     if areal >= geom.area:
         return geom
     with rasterio.open(dtm5) as s:
         z, tr = rmask(s, [geom], crop=True, filled=True, nodata=np.nan, all_touched=False)
-        z = z[0]; n = int(round(areal / s.res[0] ** 2))
-        idx = np.argsort(np.nan_to_num(z, nan=-1e9).ravel())[::-1][:n]
-        m = np.zeros(z.size, "uint8"); m[idx] = 1; m = m.reshape(z.shape)
-        polys = [shape(p) for p, v in features.shapes(m, mask=m == 1, transform=tr) if v == 1]
+        z = z[0]; celle = s.res[0] ** 2
+    ok = np.isfinite(z); zz = np.where(ok, z, -np.inf)
+    topp = np.unravel_index(np.argmax(zz), z.shape)
+    n = areal / celle
+    nivaer = np.sort(np.unique(zz[ok]))[::-1]
+
+    def komp(t):
+        lab, _ = ndimage.label(zz >= t)
+        return lab == lab[topp]
+    lo, hi = 0, len(nivaer) - 1
+    if komp(nivaer[hi]).sum() < n:
+        m = komp(nivaer[hi])
+    else:
+        while lo < hi:
+            mid = (lo + hi) // 2
+            if komp(nivaer[mid]).sum() >= n:
+                hi = mid
+            else:
+                lo = mid + 1
+        m = komp(nivaer[lo])
+    polys = [shape(p) for p, v in features.shapes(m.astype("uint8"), mask=m, transform=tr) if v == 1]
     return max(polys, key=lambda p: p.area).simplify(1)
 
 
@@ -459,7 +478,7 @@ def kjor(jobbfil, utmappe, maks_kjoringer=None):
     if len(ensemble):
         ensemble.to_csv(ut / "ensemble.csv", index=False, encoding="utf-8-sig", sep=";")
         vp.to_csv(ut / "vegpunkter_ensemble.csv", index=False, encoding="utf-8-sig", sep=";")
-    meta = dict(jobb=j, klima=info, sekunder=round(time.time() - t0), antall_kjoringer=len(resultat) + len(ensemble),
+    meta = dict(jobb=j, klima=info, sekunder=round(time.time() - t0), antall_kjoringer=int((resultat["status"] != "UL").sum() if "status" in resultat.columns else len(resultat)) + len(ensemble),
                 avaframe=_versjon(), forbehold=FORBEHOLD)
     json.dump(meta, open(ut / "meta.json", "w", encoding="utf-8"), ensure_ascii=False, indent=1, default=str)
     return ut
