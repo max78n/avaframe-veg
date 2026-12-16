@@ -11,7 +11,8 @@ STANDARD = {
     "losne": {"kilde": "nve",             # nve | egne | pra | respons | svv
               "skogeffekt": True,          # nve: lag med/uten skogeffekt
               "svv_typer": ["Flakskred, tørre", "Løssnøskred, tørre"],  # svv: skredtyper som tas med (fritt i data/svv_losneomrader.csv)
-              "respons_sti": None,         # respons: lokal fil (shp/gpkg/geojson) med løsneområder, leses bare lokalt
+              "respons_sti": None,         # respons: lokal fil eller liste (csv/zip/shp/gpkg/geojson), leses bare lokalt
+              "respons_id": [],            # respons: ID_LOSNEOMRADE eller OBJECTID som skal kjøres (tom = alle i området)
               "polygoner": None,           # egne/respons: GeoJSON FeatureCollection
               "polygoner_crs": "EPSG:4326",
               "min_areal_m2": 500,
@@ -21,6 +22,7 @@ STANDARD = {
                  "klimapunkt": None,       # [x, y] EPSG:25833, ellers arealvektet sentroid av løsneområdene
                  "grad_m_per_100m": 0.05,
                  "d0": {},                 # direkte: {"navn": d0} eller {"alle": d0}; per T: {"T100": 1.2, ...}
+                 "d0_fra_losneomrade": False,  # direkte: bruk d0 fra kilden (Respons/SVV: VOLUM/areal·cos ψ, egne: thickness)
                  "storrelser": [2, 3, 4], # hesselbach (EAWS 1–5)
                  "hesselbach_dybde": 1.0},
     "simulering": {"celle": 5.0, "dtm_res": 1.0, "buffer_m": 1500, "friksjon": "samosATAuto",
@@ -42,7 +44,7 @@ def _flett(a, b):
 
 def les(sti):
     j = _flett(copy.deepcopy(STANDARD), json.load(open(sti, encoding="utf-8")))
-    if not j["omrade"]:
+    if not j["omrade"] and not (j["losne"]["kilde"] == "respons" and j["losne"].get("respons_id")):
         raise ValueError("Jobbfila mangler 'omrade' (polygon).")
     if j["scenario"]["modus"] not in ("eva", "direkte", "hesselbach"):
         raise ValueError("scenario.modus må være eva, direkte eller hesselbach.")
@@ -53,51 +55,47 @@ def les(sti):
 
 def omrade(j, crs=25833):
     g = j["omrade"]
+    if not g:
+        return None
     g = g.get("geometry", g) if g.get("type") == "Feature" else g
     return gpd.GeoSeries([shape(g)], crs=j["omrade_crs"]).to_crs(crs).iloc[0]
 
 
 def egne_polygoner(j, crs=25833, omr=None):
-    import os
-    if j["losne"]["kilde"] == "respons":
-        if os.environ.get("GITHUB_ACTIONS"):
-            raise ValueError("Respons-polygoner er interne og skal ikke kjøres i GitHub Actions. Kjør jobben lokalt.")
-        sti = j["losne"].get("respons_sti")
-        if sti:
-            g = gpd.read_file(sti)
-            if g.crs is None:
-                raise ValueError("Respons-fila mangler CRS.")
-            g = g.to_crs(crs)
-            return g[g.intersects(omr)].copy() if omr is not None else g
     fc = j["losne"]["polygoner"]
     if not fc:
-        raise ValueError("losne.kilde er egne/respons, men losne.polygoner er tom.")
+        raise ValueError("losne.kilde er egne, men losne.polygoner er tom.")
     return gpd.GeoDataFrame.from_features(fc["features"], crs=j["losne"]["polygoner_crs"]).to_crs(crs)
 
 
+def respons_polygoner(j, omr, crs=25833):
+    """Respons-eksport (csv/zip/shp/...), bare lokalt. Returnerer (løsneområder, skredløp) i området."""
+    import os
+    from . import respons as R
+    if os.environ.get("GITHUB_ACTIONS"):
+        raise ValueError("Respons-polygoner er interne og skal ikke kjøres i GitHub Actions. Kjør jobben lokalt.")
+    sti = j["losne"].get("respons_sti")
+    if not sti:
+        raise ValueError("losne.kilde er respons, men losne.respons_sti er tom.")
+    los, lop = R.les(sti)
+    ider = j["losne"].get("respons_id") or []
+    los = R.velg(los, ider) if ider else los[los.intersects(omr)].copy()
+    if not ider and los.empty:
+        raise ValueError("Ingen Respons-løsneområder i området.")
+    if len(lop):
+        lop = lop[lop.intersects(omr.buffer(500))].copy()
+    return los, lop
+
+
 def svv_polygoner(j, omr, crs=25833):
-    """SVVs digitaliserte løsneområder (data/svv_losneomrader.csv, WKT i EPSG:4326), filtrert på område og skredtype.
-    Dekningen er delvis (eksporten er trolig avkortet ved 2000 rader)."""
+    """SVVs digitaliserte løsneområder (data/svv_losneomrader.csv, samme format som Respons-eksporten),
+    filtrert på område og skredtype. Dekningen er delvis (eksporten er trolig avkortet ved 2000 rader)."""
     import pathlib
-    import pandas as pd
-    from shapely import wkt
+    from . import respons as R
     sti = pathlib.Path(__file__).resolve().parent.parent / "data" / "svv_losneomrader.csv"
-    d = pd.read_csv(sti)
-    geom = []
-    for w in d["geometry"]:
-        try:
-            geom.append(wkt.loads(w))
-        except Exception:
-            geom.append(None)
-    g = gpd.GeoDataFrame(d.drop(columns="geometry"), geometry=geom, crs=4326).dropna(subset=["geometry"]).to_crs(crs)
-    g["geometry"] = g.geometry.make_valid()
+    g, _ = R.les(sti)
     g = g[g.geometry.intersects(omr)].copy()
     typer = j["losne"].get("svv_typer")
     if typer:
-        g = g[g["SKREDTYPE"].isin(typer)].copy()
-    # d0 fra SVV-digitaliseringen: volum / areal (referanse, ikke brukt automatisk)
-    g["svv_d0_3d"] = (g["MAKS_3DOGNSNONEDBOR_CM"] / 100.0).round(2)
-    g["svv_volum_m3"] = g["VOLUM_M3_FLAKSKRED"]
-    g["svv_helning"] = g["GJENNOMSNITTSHELNING"]
-    g["svv_storrelse"] = g["SKREDSTORRELSE_FLAKSSKRED"]
+        g = g[g["skredtype"].isin(typer)].copy()
     return g
