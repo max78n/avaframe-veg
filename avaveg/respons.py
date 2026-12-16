@@ -9,7 +9,7 @@ Bruddhøyde: VOLUM_M3_FLAKSKRED er horisontalt areal × MAKS_3DOGNSNONEDBOR_CM/1
 16.12.2026: forholdet er 1,000). VOLUM/areal er altså vertikal snøhøyde. com1DFA bruker tykkelse normalt
 på terrenget, så d0 = VOLUM/areal · cos ψ, der ψ er GJENNOMSNITTSHELNING (eller DTM-helning).
 """
-import io, os, csv, zipfile, tempfile, pathlib, logging
+import io, os, re, csv, zipfile, tempfile, pathlib, logging
 import numpy as np
 import pandas as pd
 import geopandas as gpd
@@ -24,6 +24,15 @@ FELT = {
     "volum": "VOLUM_M3_FLAKSKRED", "helning": "GJENNOMSNITTSHELNING", "zmax": "Z_MAX", "zmin": "Z_MIN",
     "navn": "NAVNSKREDPUNKT", "lop_zmax": "ZMAX", "lop_zmin": "ZMIN", "nvdbid": "NVDBID",
 }
+def _tekst(serie):
+    """Strengverdier uten pandas' .str-tilgang (feiler med gammel pyarrow, f.eks. i QGIS-Python)."""
+    return serie.map(lambda v: "" if v is None or (isinstance(v, float) and v != v) else str(v))
+
+
+def _id(serie):
+    return _tekst(serie).map(lambda v: re.sub(r"\.0$", "", v))
+
+
 GEOM_KOL = ("geometry", "wkt", "shape", "geom", "the_geom")
 FILTYPER = (".csv", ".shp", ".gpkg", ".geojson", ".json")
 
@@ -60,7 +69,7 @@ def _les_csv(sti):
         sep = csv.Sniffer().sniff(tekst[:4000].split("\n", 1)[0], delimiters=",;\t").delimiter
     except csv.Error:
         sep = ","
-    d = pd.read_csv(io.StringIO(tekst), sep=sep, dtype=str, keep_default_na=False)
+    d = pd.read_csv(io.StringIO(tekst), sep=sep, dtype=object, keep_default_na=False)
     gk = next((c for c in d.columns if c.strip().lower() in GEOM_KOL), None)
     if gk is None:
         raise ValueError(f"{pathlib.Path(sti).name}: fant ingen WKT-kolonne ({', '.join(GEOM_KOL)}).")
@@ -72,8 +81,9 @@ def _les_csv(sti):
             geom.append(None)
     d = d.drop(columns=gk)
     for c in d.columns:  # tall der det går
-        v = pd.to_numeric(d[c].str.replace(",", ".", regex=False), errors="coerce")
-        if v.notna().sum() == (d[c].str.strip() != "").sum() and v.notna().any():
+        kol = _tekst(d[c])
+        v = pd.to_numeric(kol.map(lambda x: x.replace(",", ".")), errors="coerce")
+        if v.notna().sum() == (kol.map(lambda x: x.strip()) != "").sum() and v.notna().any():
             d[c] = v
     g = gpd.GeoDataFrame(d, geometry=geom).dropna(subset=["geometry"])
     if "COORDSYS" in g.columns:
@@ -154,8 +164,8 @@ def _losne_attr(g):
     g["geometry"] = g.geometry.make_valid()
     hent = lambda k, **kw: (lambda c: g[c] if c else pd.Series(np.nan, index=g.index))(_kol(g, FELT[k], **kw))
     idk = _kol(g, FELT["id_losne"]); obj = _kol(g, FELT["objectid"])
-    g["objectid"] = g[obj].astype(str).str.replace(r"\.0$", "", regex=True) if obj else ""
-    g["kilde_id"] = g[idk].astype(str) if idk else g["objectid"]
+    g["objectid"] = _id(g[obj]) if obj else ""
+    g["kilde_id"] = _tekst(g[idk]) if idk else g["objectid"]
     g["skredtype"] = hent("skredtype")
     g["storrelse"] = pd.to_numeric(hent("storrelse", numerisk=True, intervall=(1, 5)), errors="coerce")
     g["hs3_m"] = pd.to_numeric(hent("hs3_cm", numerisk=True), errors="coerce") / 100.0
@@ -172,8 +182,8 @@ def _lop_attr(g):
     if g.empty:
         return g
     idk = _kol(g, FELT["id_lop"]); obj = _kol(g, FELT["objectid"]); nv = _kol(g, FELT["navn"])
-    g["objectid"] = g[obj].astype(str).str.replace(r"\.0$", "", regex=True) if obj else ""
-    g["kilde_id"] = g[idk].astype(str) if idk else g["objectid"]
+    g["objectid"] = _id(g[obj]) if obj else ""
+    g["kilde_id"] = _tekst(g[idk]) if idk else g["objectid"]
     g["navn"] = g[nv] if nv else ""
     for k, f in (("zmax", "lop_zmax"), ("zmin", "lop_zmin")):
         c = _kol(g, FELT[f], numerisk=True)

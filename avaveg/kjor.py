@@ -336,7 +336,7 @@ def kjor(jobbfil, utmappe, maks_kjoringer=None):
         dtm5 = dtm1
     veg = data.veg(bnd)
     kat = tuple(vs.get("vegkategorier", ["E", "R", "F", "K"]))
-    veg = veg[veg.vegref.fillna("").str[:1].isin(kat)].reset_index(drop=True)
+    veg = veg[veg.vegref.map(lambda v: (v or "")[:1] if isinstance(v, str) else "").isin(kat)].reset_index(drop=True)
     from shapely.ops import unary_union
     veglinje = unary_union(veg.geometry) if len(veg) else None
     veg.to_file(ut / "veg.geojson", driver="GeoJSON")
