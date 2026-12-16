@@ -32,14 +32,21 @@ Kilde: Kartverket DTM (`wcs.geonorge.no`, `nhm_dtm_topo_25833`), NLOD. Store omr
 | `nve` | NVE aktsomhetskart snøskred S2, løsneområder med eller uten skogeffekt. NVEs egen d₀ og V₀ følger med til sammenligning. |
 | `tegn` | Løsneområder tegnet direkte i kartsiden (velg «løsneområde» i tegneverktøyet). Lagres som `egne` i jobbfila. |
 | `egne` | GeoJSON lastet opp i kartsiden. Feltet `thickness` brukes som d₀ i modus B. |
-| `svv` | SVVs digitaliserte løsneområder (`data/svv_losneomrader.csv`, 2000 polygoner, DTM10-basert, WKT i EPSG:4326), filtrert på simuleringsområdet og skredtype (`svv_typer`, standard tørre flak- og løssnøskred). **Dekningen er delvis**: eksporten er trolig avkortet ved 2000 rader, og mange områder mangler. Kolonnene med brukernavn og fritekstkommentarer er fjernet fra den offentlige kopien. Ved d0-modus «direkte» brukes maks 3-døgns nysnø (`MAKS_3DOGNSNONEDBOR_CM`/100) der den finnes. |
-| `respons` | Interne Respons-løsneområder. Jobbfila inneholder bare `respons_sti`, en sti til en lokal fil (shp/gpkg/geojson), og polygonene innenfor området leses lokalt. Jobben avvises i GitHub Actions. Ikke legg Respons-filer eller jobbfiler med Respons i det offentlige repoet. |
+| `svv` | SVVs digitaliserte løsneområder (`data/svv_losneomrader.csv`, 2000 polygoner, DTM10-basert, WKT i EPSG:4326), filtrert på simuleringsområdet og skredtype (`svv_typer`, standard tørre flak- og løssnøskred). **Dekningen er delvis**: eksporten er trolig avkortet ved 2000 rader, og mange områder mangler. Kolonnene med brukernavn og fritekstkommentarer er fjernet fra den offentlige kopien. Leses med samme leser som `respons`, så d₀ fra kilden er VOLUM/areal · cos ψ (se modus B). |
+| `respons` | Interne Respons-løsneområder, eksportert som CSV eller zip (CSV, shapefil, GeoPackage, GeoJSON eller FileGDB inni). Skredløp (linjer) i samme eksport leses også og brukes til sammenligning. Kartsiden leser fila lokalt i nettleseren, viser polygonene og lar deg velge løsneområder per ID. Jobbfila får bare `respons_sti` (sti på maskinen som kjører) og `respons_id` (ID_LOSNEOMRADE eller OBJECTID). Uten tegnet område lages området rundt de valgte (+200 m). Jobben avvises i GitHub Actions. Se også `python respons_liste.py fil.csv` for ID-er og d₀. |
 | `pra` | Veitinger et al. (2016) fra 2 m DTM (`avaveg/pra_veitinger.py`, `pra_polygons.py`): helning, vindle og ruhet med fuzzy AND, hysterese 0,8/0,6, oppdeling etter skredløp og tak på 20 000 m². Parametre i jobbfila: `hs`, `vind` (N, NØ … eller `alle`), `vind_tol`, `params` (`paper` eller `code`). Standard-/artikkelparametre er kalibrert i Alpene. |
 
 ## Scenariomoduser (d₀)
 - **A – eva:** årsmaks av 3-døgns nysnø (seNorge `sdfsw3d`) i nærmeste landcelle til det arealvektede sentrum av løsneområdene. Ekstremverdiene beregnes med Gumbel (MLE) og GEV med fast ξ = 0,028–0,062, samme metode som `klima.py`. Returnivået for T = 10, 30, 100, 300 og 1000 år regnes om med Salm et al. (1990): d₀ = (ΔHS₃ + 0,05 m · Δz/100 m) · f(ψ), der f(ψ) = 0,291 / (sin ψ − 0,202 cos ψ), ψ er middelhelningen og z er middelhøyden til løsneområdet. d₀ er tykkelse normalt på terrenget (relTh i com1DFA), så det skal ikke multipliseres med cos ψ i tillegg.
-- **B – direkte:** d₀ settes for alle løsneområder eller per løsneområde.
+- **B – direkte:** d₀ settes for alle løsneområder eller per løsneområde. Med `d0_fra_losneomrade` brukes d₀ fra kilden der den finnes: for Respons og SVV er det VOLUM_M3_FLAKSKRED / horisontalt areal · cos ψ. VOLUM er i eksporten horisontalt areal × maks 3-døgns nysnø (`MAKS_3DOGNSNONEDBOR_CM`), så VOLUM/areal er vertikal snøhøyde, og cos ψ gjør den om til tykkelse normalt på terrenget. ψ er `GJENNOMSNITTSHELNING`, ellers DTM-helning.
 - **C – hesselbach:** Hesselbach et al. (ISSW 2026). Dybden er fast 1 m, og arealet er volum/1 m. Volumet er størrelsesordenen for EAWS-størrelse 1–5 (10²–10⁶ m³), som er en parameter. Den øverste delen av løsneområdet brukes, og hele løsneområdet setter en øvre grense. Modusen gir ingen sannsynlighet.
+
+## Respons-eksport: format og kontroll
+- Respons-CSV har WKT i kolonnen `geometry` i lon/lat (EPSG:4326), selv om `COORDSYS` sier ETRS89.UTM-33N. Koordinatsystemet bestemmes derfor av koordinatverdiene, og alt regnes om til EPSG:25833.
+- Shapefiler korter feltnavn til 10 tegn (`ID_LOSNEOMRADE` → `ID_LOSNEOM`, `GJENNOMSNITTSHELNING` → `GJENNOMS_1`). Leseren finner feltene på prefiks og verdiområde.
+- Zip pakkes ut i en ny, tom midlertidig mappe. Stier ut av mappa avvises.
+- Resultatet får `z_min_pft` (laveste terrenghøyde med pft over terskel). For Respons knyttes hvert løsneområde til nærmeste skredløp innen 200 m, og rapporten viser Δz = z_min_pft − ZMIN.
+- Testene (`tests/test_respons.py`) bruker bare syntetiske data.
 
 ## Vegsjekk og ensemble
 - **Vegsjekk:** Skredet regnes å nå vegen når strømningshøyden (pft) er over 0,05 m på veglinja (NVDB, kategori E, R, F og K, med punkt hver 1 m). Verktøyet rapporterer vegmeter, maks trykk og vegmeter med trykk på minst 1, 10 og 30 kPa.
@@ -55,4 +62,4 @@ Kilde: Kartverket DTM (`wcs.geonorge.no`, `nhm_dtm_topo_25833`), NLOD. Store omr
 - Lastkoblingen dekker ikke våtsnø-, sørpe- og pulverskred. com1DFA dekker heller ikke pulverskred.
 
 ## Filer
-`avaveg/data.py` (datahenting), `avaveg/d0.py` (ekstremverdianalyse, Salm, Hesselbach og Latin hypercube), `avaveg/kjor.py` (kjøremotor), `avaveg/jobb.py` (jobbformat og standardverdier), `kartside/` (HTML), `.github/workflows/kjor.yml` (Actions).
+`avaveg/data.py` (datahenting), `avaveg/d0.py` (ekstremverdianalyse, Salm, Hesselbach og Latin hypercube), `avaveg/kjor.py` (kjøremotor), `avaveg/jobb.py` (jobbformat og standardverdier), `avaveg/respons.py` (Respons-/SVV-leser), `respons_liste.py` (ID-oversikt), `kartside/` (HTML), `.github/workflows/kjor.yml` (Actions).

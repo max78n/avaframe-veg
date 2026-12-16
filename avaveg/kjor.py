@@ -40,19 +40,28 @@ def pra_polygoner(j, omr, dtm1, buf=200.0):
     return g.rename(columns={"thickness": "pra_d0"})
 
 
+KILDEKOL = ["kilde_id", "objectid", "skredtype", "storrelse", "hs3_m", "volum_m3", "helning_kilde", "d0_vertikal", "d0_polygon"]
+
+
 def losneomrader(j, omr, dtm5, dtm1=None):
-    k = j["losne"]["kilde"]
-    if k == "nve":
+    """Returnerer (løsneområder, skredløp). Skredløp finnes bare for Respons."""
+    k = j["losne"]["kilde"]; lop = gpd.GeoDataFrame(geometry=[], crs=25833)
+    if k == "respons":
+        g, lop = J.respons_polygoner(j, omr)
+    elif k == "nve":
         g = data.losne_nve(omr.bounds, j["losne"]["skogeffekt"])
     elif k == "svv":
         g = J.svv_polygoner(j, omr)
-    elif k in ("egne", "respons"):
+    elif k == "egne":
         g = J.egne_polygoner(j, omr=omr)
     else:
         g = pra_polygoner(j, omr, dtm1)
     if g.empty:
         raise ValueError("Ingen løsneområder i området.")
-    g = g[g.geometry.intersects(omr)].copy()
+    if k in ("respons", "svv"):  # bare standardkolonner videre (ingen brukernavn/fritekst i resultatene)
+        g = g[KILDEKOL + ["geometry"]].copy()
+    if not (k == "respons" and j["losne"].get("respons_id")):  # valgte Respons-ID kjøres selv om de stikker ut av området
+        g = g[g.geometry.intersects(omr)].copy()
     g["geometry"] = g.geometry.make_valid().buffer(0)
     g = g.explode(index_parts=False)
     g = g[g.geometry.type == "Polygon"].copy()
@@ -73,7 +82,10 @@ def losneomrader(j, omr, dtm5, dtm1=None):
     g["areal_m2"] = g.area.round(0)
     g["z_middel"] = np.round(zs, 0)
     g["helning"] = np.round(hs, 1)
-    return g
+    if "d0_vertikal" in g.columns:  # mangler helning i kilden: bruk DTM-helning for normaltykkelse
+        mangler = g["d0_polygon"].isna() & g["d0_vertikal"].notna()
+        g.loc[mangler, "d0_polygon"] = (g.loc[mangler, "d0_vertikal"] * np.cos(np.radians(g.loc[mangler, "helning"]))).round(3)
+    return g, lop
 
 
 # ---------- d0 per scenario ----------
@@ -100,15 +112,23 @@ def scenarioer(j, g, arbeid):
                 rader.append(dict(lid=r.lid, scenario=f"T{T}", T=T, dhs3_m=round(dhs, 3), d0=round(d, 3)))
                 boot[(r.lid, f"T{T}")] = D0.d0_salm(bs[:, i], zref, r.z_middel, r.helning, s["grad_m_per_100m"])
     elif s["modus"] == "direkte":
-        dd = s["d0"]
-        if not dd:
+        dd = s["d0"]; fra = s.get("d0_fra_losneomrade")
+        if not dd and not fra:
             raise ValueError("scenario.d0 er tom.")
+
+        def fra_polygon(r):
+            for c in ("d0_polygon", "thickness"):  # Respons/SVV: VOLUM/areal·cos ψ; egne: thickness
+                if c in g.columns and pd.notna(getattr(r, c, None)):
+                    return float(getattr(r, c))
+            return None
         for _, r in g.iterrows():
-            kilde = dd.get(r.lid, dd.get("alle"))
-            if kilde is None and "thickness" in g.columns:
-                kilde = r.thickness
-            if kilde is None and "svv_d0_3d" in g.columns and pd.notna(r.svv_d0_3d):
-                kilde = float(r.svv_d0_3d)  # SVV: maks 3-døgns nysnø (m) som d0
+            kilde = dd.get(r.lid)
+            if kilde is None and fra:
+                kilde = fra_polygon(r)
+            if kilde is None:
+                kilde = dd.get("alle")
+            if kilde is None:
+                kilde = fra_polygon(r)
             if kilde is None:
                 raise ValueError(f"Mangler d0 for {r.lid}.")
             for sc, v in (kilde.items() if isinstance(kilde, dict) else [("direkte", kilde)]):
@@ -217,6 +237,49 @@ def vegsjekk(res, vp, veglinje, vs, steg=1.0):
     return ut, over
 
 
+def z_min_fotavtrykk(pft_tif, dem_asc, terskel):
+    """Laveste terrenghøyde der pft > terskel (utløpets nedre ende)."""
+    with rasterio.open(pft_tif) as s:
+        a = s.read(1)
+    with rasterio.open(dem_asc) as s:
+        z = s.read(1, masked=True).astype(float).filled(np.nan)
+    if z.shape != a.shape:
+        return np.nan
+    m = (a > terskel) & np.isfinite(z)
+    return round(float(z[m].min()), 1) if m.any() else np.nan
+
+
+def sammenlign_skredlop(g, lop, resultat, dtm5, maks_avstand=200.0):
+    """Knytt hvert løsneområde til nærmeste Respons-skredløp (innen maks_avstand) og sammenlign nedre ende.
+    dz = z_min simulert − ZMIN Respons (negativ: simuleringen går lenger ned)."""
+    if lop is None or lop.empty or resultat.empty:
+        return resultat
+    with rasterio.open(dtm5) as s:
+        def z(p):
+            v = list(s.sample([(p.x, p.y)], masked=True))[0][0]
+            return float(v) if v is not np.ma.masked else np.nan
+        ende = []
+        for geom in lop.geometry:
+            linje = max(getattr(geom, "geoms", [geom]), key=lambda l: l.length)
+            a, b = linje.interpolate(0), linje.interpolate(linje.length)
+            ende.append(min((a, b), key=lambda p: z(p) if np.isfinite(z(p)) else 1e9))
+    knytt = {}
+    for r in g.itertuples():
+        d = lop.distance(r.geometry)
+        if len(d) and d.min() <= maks_avstand:
+            i = d.idxmin(); knytt[r.lid] = (i, round(float(d.min()), 1))
+    rader = []
+    for r in resultat.itertuples(index=False):
+        if r.lid not in knytt:
+            rader.append({}); continue
+        i, avst = knytt[r.lid]; l = lop.loc[i]; p = ende[lop.index.get_loc(i)]
+        zmin = l["zmin"] if pd.notna(l["zmin"]) else z(p)
+        rader.append(dict(skredlop_id=l["kilde_id"], skredlop_navn=l.get("navn", ""), skredlop_zmin=zmin,
+                          skredlop_avstand_m=avst,
+                          dz_utlop_m=round(r.z_min_pft - zmin, 1) if pd.notna(r.z_min_pft) and pd.notna(zmin) else np.nan))
+    return pd.concat([resultat.reset_index(drop=True), pd.DataFrame(rader)], axis=1)
+
+
 def _en(o, sim, vp, veglinje, vs, ut):
     t = time.time()
     ferdig = {k: o["mappe"] / f"{k}.tif" for k in ("pft", "ppr", "pfv")}
@@ -227,8 +290,9 @@ def _en(o, sim, vp, veglinje, vs, ut):
             shutil.rmtree(o["mappe"])
         res = com1dfa(o["asc"], o["geom"], o["d0"], o["mappe"], sim)
     vsj, over = vegsjekk(res, vp, veglinje, vs)
+    vsj["z_min_pft"] = z_min_fotavtrykk(res["pft"], o["asc"], vs["pft_terskel"])
     x = dict(lid=o["lid"], scenario=o["scenario"], **({"medlem": o["medlem"]} if "medlem" in o else {}),
-             d0=round(o["d0"], 3), areal_m2=round(o["geom"].area), volum_m3=round(o["geom"].area * o["d0"]),
+             d0=round(o["d0"], 3), areal_m2=round(o["geom"].area), volum_m3=round(o["geom"].area * o["d0"] / np.cos(np.radians(o.get("helning", 0.0)))),  # d0 normalt, areal horisontalt
              sek=round(time.time() - t), **vsj,
              pft_tif=str(res["pft"].relative_to(ut)), ppr_tif=str(res["ppr"].relative_to(ut)))
     return x, over
@@ -255,6 +319,13 @@ def kjor(jobbfil, utmappe, maks_kjoringer=None):
     arb = ut / "arbeid"; arb.mkdir(exist_ok=True); t0 = time.time()
     sim = j["simulering"]; vs = j["vegsjekk"]
     omr = J.omrade(j)
+    if j["losne"]["kilde"] == "respons" and j["losne"].get("respons_id"):
+        # valgte Respons-løsneområder: området utvides til å dekke dem (+200 m)
+        valgt, _ = J.respons_polygoner(j, omr if omr is not None else box(0, 0, 1, 1))
+        dekk = box(*valgt.total_bounds).buffer(200, join_style=2)
+        omr = dekk if omr is None else omr.union(dekk)
+        from shapely.geometry import mapping
+        j["omrade"] = mapping(gpd.GeoSeries([omr], crs=25833).to_crs(4326).iloc[0]); j["omrade_crs"] = "EPSG:4326"
     bnd = box(*omr.bounds).buffer(sim["buffer_m"]).bounds
     log.info("Henter DTM og veg")
     dtm1 = data.dtm(bnd, str(arb / f"dtm_{sim['dtm_res']:g}m.tif"), res=sim["dtm_res"])
@@ -270,8 +341,10 @@ def kjor(jobbfil, utmappe, maks_kjoringer=None):
     veglinje = unary_union(veg.geometry) if len(veg) else None
     veg.to_file(ut / "veg.geojson", driver="GeoJSON")
     vp = vegpunkter(veg)
-    g = losneomrader(j, omr, dtm5, dtm1)
+    g, lop = losneomrader(j, omr, dtm5, dtm1)
     g.to_file(ut / "losneomrader.geojson", driver="GeoJSON")
+    if len(lop):
+        lop[["kilde_id", "objectid", "navn", "zmax", "zmin", "geometry"]].to_file(ut / "skredlop.geojson", driver="GeoJSON")
     sc, info, boot = scenarioer(j, g, arb)
     sc.to_csv(ut / "scenarioer.csv", index=False, encoding="utf-8-sig", sep=";")
     oppg = []
@@ -282,9 +355,10 @@ def kjor(jobbfil, utmappe, maks_kjoringer=None):
         if not asc.exists():
             dem_utsnitt(dtm5, hel, sim["buffer_m"], asc)
         oppg.append(dict(lid=r.lid, scenario=r.scenario, d0=float(r.d0), geom=geom, asc=asc,
+                         helning=float(g.loc[g.lid == r.lid, "helning"].iloc[0]),
                          mappe=arb / "sim" / f"{r.lid}_{r.scenario}"))
     rader = [x for x, _ in _parallelt(oppg, sim, vp, veglinje, vs, ut)]
-    resultat = pd.DataFrame(rader)
+    resultat = sammenlign_skredlop(g, lop, pd.DataFrame(rader), dtm5)
     resultat.to_csv(ut / "resultat.csv", index=False, encoding="utf-8-sig", sep=";")
     # ensemble for baner nær eller over veg
     ens = []
@@ -300,7 +374,8 @@ def kjor(jobbfil, utmappe, maks_kjoringer=None):
             asc = arb / f"dem_{r.lid}.asc"
             if not asc.exists():
                 dem_utsnitt(dtm5, geom, sim["buffer_m"], asc)
-            oe = [dict(lid=r.lid, scenario=r.scenario, d0=float(dk), geom=geom, asc=asc, medlem=k,
+            hel_psi = float(g.loc[g.lid == r.lid, "helning"].iloc[0])
+            oe = [dict(lid=r.lid, scenario=r.scenario, d0=float(dk), geom=geom, asc=asc, medlem=k, helning=hel_psi,
                        mappe=arb / "ens" / f"{r.lid}_{r.scenario}_m{k:02d}")
                   for k, dk in enumerate(D0.lhs(ford, e["medlemmer"], e["seed"]), 1)]
             treff = np.zeros(len(vp))
