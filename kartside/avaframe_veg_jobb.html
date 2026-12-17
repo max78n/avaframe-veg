@@ -777,6 +777,7 @@ button:disabled{opacity:.45;cursor:not-allowed}
 </select>
 <label><input type="checkbox" id="vnve"> Vis NVE aktsomhetskart snøskred (S2) i kartet</label>
 <div id="v_nve"><label><input type="checkbox" id="skog" checked> Med skogeffekt</label></div>
+<div class="rad"><label><input type="checkbox" id="vbratt"> Vis NVE bratthet snøskred (klasser 0–90°) i kartet</label> <label>Gjennomsikt. <input type="range" id="brattop" min="20" max="100" value="60" style="width:80px"></label></div>
 <div id="v_tegn" class="skjult"><div class="mute">Velg «løsneområde» under Område, og tegn polygonene inne i simuleringsområdet.</div>
  <div id="tegninfo" class="mute">Ingen løsneområder tegnet.</div><button type="button" id="slettlosne" style="background:transparent;color:var(--acc);border:1px solid var(--acc);padding:4px 8px;margin-top:4px">Slett tegnede løsneområder</button></div>
 <div id="v_respons" class="skjult">
@@ -805,7 +806,9 @@ button:disabled{opacity:.45;cursor:not-allowed}
  <div class="mute">Returperiode for lasten (ikke skred ved veg):</div>
  <div class="rad" id="Tvalg"></div>
  <label>Høydegradient [m per 100 m] <input type="number" id="grad" value="0.05" step="0.01"></label>
- <div class="mute">Klimapunkt: arealvektet sentroid av løsneområdene, nærmeste seNorge-landcelle.</div>
+ <div class="mute">Δz = løsneområdets middelhøyde minus seNorge-cellens høyde. d₀ øker med g·Δz/100 før hellingsfaktoren f(ψ) (Salm et al. 1990). 0 gir ingen høydekorreksjon.</div>
+ <div class="rad"><button type="button" id="kpvelg">Velg klimapunkt i kartet</button><button type="button" id="kpfjern">Bruk standard</button></div>
+ <div class="mute" id="kpinfo">Klimapunkt: arealvektet sentroid av løsneområdene, nærmeste seNorge-landcelle (1 km). Klikk i kartet for å overstyre.</div>
 </div>
 <div id="m_direkte" class="skjult">
  <label>d₀ [m, normalt på terrenget] <input type="number" id="d0" value="1.0" step="0.05"></label>
@@ -814,7 +817,7 @@ button:disabled{opacity:.45;cursor:not-allowed}
 </div>
 <div id="m_hesselbach" class="skjult">
  <div class="rad" id="Svalg"></div>
- <div class="mute">Areal = volum / 1 m. Volum per størrelse er størrelsesorden (10²–10⁶ m³). Ingen sannsynlighet.</div>
+ <div class="mute">Areal = volum / 1 m. Løsnevolum per størrelse A er 20·5^A m³ (100–62 500 m³). Ingen sannsynlighet.</div>
 </div>
 
 <h2>Simulering</h2>
@@ -925,6 +928,7 @@ C:\DATA\avaframe-veg_lokal\avaframe-veg   verktøyet (kjor_jobb.py, lag_rapport.
 <table>
 <tr><th>Kilde</th><th>Hva</th><th>Merk</th></tr>
 <tr><td>NVE S2</td><td>Aktsomhetskart snøskred, løsneområder med eller uten skogeffekt</td><td>Store polygoner (opptil ca. 0,6 km²). NVEs egen d₀ og V₀ følger med til sammenligning.</td></tr>
+<tr><td>NVE bratthet</td><td>Kartlag «Bratthet_snoskred» (NVE, tjenesten Bratthet): helning i klassene 0–27, 27–30, 30–35, 35–40, 40–45, 45–50 og 50–90°</td><td>Bare visning i kartet (av/på og gjennomsiktighet), brukes ikke i simuleringen. Klassegrenser er hentet fra tjenestens legende; NVEs metadata om DTM og beregningsgrunnlag er ikke kontrollert.</td></tr>
 <tr><td>Tegn</td><td>Du tegner polygonene i kartet</td><td>Lagres som «egne» i jobbfila.</td></tr>
 <tr><td>Egne (GeoJSON)</td><td>Opplastet fil, EPSG:4326 eller 25833</td><td>Feltet <code>thickness</code> kan brukes som d₀.</td></tr>
 <tr><td>SVV</td><td>SVVs digitaliserte løsneområder i repoet (data/svv_losneomrader.csv)</td><td>Delvis dekning. d₀ = VOLUM/areal · cos ψ.</td></tr>
@@ -949,11 +953,22 @@ C:\DATA\avaframe-veg_lokal\avaframe-veg   verktøyet (kjor_jobb.py, lag_rapport.
 <p>d₀ er bruddhøyden <b>normalt på terrenget</b> (relTh i com1DFA), i meter. Én simulering kjøres per løsneområde og scenario.</p>
 <table>
 <tr><th>Modus</th><th>Hvordan d₀ fastsettes</th><th>Parametere</th></tr>
-<tr><td><b>A – ekstremverdi + Salm</b></td><td>Årsmaks 3-døgns nysnø (seNorge <code>sdfsw3d</code>) i nærmeste landcelle til arealvektet sentrum av løsneområdene. Gumbel (MLE) gir returnivå ΔHS₃ for T; GEV med ξ = 0,028–0,062 vises som bånd. d₀ = (ΔHS₃ + g · Δz/100 m) · f(ψ), f(ψ) = 0,291 / (sin ψ − 0,202 cos ψ) (Salm et al. 1990). ψ er middelhelning og Δz er løsneområdets middelhøyde minus cellehøyden.</td><td>T (10, 30, 100, 300, 1000 år), høydegradient g (standard 0,05 m per 100 m), valgfritt <code>klimapunkt</code> i jobbfila.</td></tr>
+<tr><td><b>A – ekstremverdi + Salm</b></td><td>Årsmaks 3-døgns nysnø (seNorge <code>sdfsw3d</code>) i nærmeste landcelle til arealvektet sentrum av løsneområdene. Gumbel (MLE) gir returnivå ΔHS₃ for T; GEV med ξ = 0,028–0,062 vises som bånd. d₀ = (ΔHS₃ + g · Δz/100 m) · f(ψ), f(ψ) = 0,291 / (sin ψ − 0,202 cos ψ) (Salm et al. 1990). ψ er middelhelning og Δz er løsneområdets middelhøyde minus cellehøyden.</td><td>T (10, 30, 100, 300, 1000 år), høydegradient g (standard 0,05 m per 100 m), klimapunkt (se under).</td></tr>
 <tr><td><b>B – direkte d₀</b></td><td>Du setter d₀ [m]. Avkrysning «Bruk d₀ fra løsneområdet» bruker kildens verdi der den finnes: Respons/SVV: VOLUM_M3_FLAKSKRED / horisontalt areal · cos ψ (VOLUM = horisontalt areal × maks 3-døgns nysnø); egne: <code>thickness</code>. Feltet over brukes ellers.</td><td>d₀ for alle, eller per løsneområde i jobbfila: <code>"d0": {"L001": 1.2, "L002": 0.9}</code>.</td></tr>
-<tr><td><b>C – Hesselbach</b></td><td>EAWS-størrelse 1–5 med fast dybde 1 m. Areal = volum / 1 m, med volum 10², 10³, 10⁴, 10⁵, 10⁶ m³ (størrelsesorden, kan endres i jobbfila). Den øverste delen av løsneområdet brukes. Hele løsneområdet er øvre grense, og begrenset areal flagges.</td><td>Størrelser (standard 2–4), <code>hesselbach_dybde</code> (1 m).</td></tr>
+<tr><td><b>C – Hesselbach</b></td><td>EAWS-størrelse 1–5 med fast dybde 1 m. Areal = volum / 1 m, med løsnevolum V<sub>O</sub>(A) = 20·5<sup>A</sup> m³ (Fischer et al. ISSW 2026): 100, 500, 2 500, 12 500 og 62 500 m³ for A = 1–5. Den øverste delen av løsneområdet brukes. Hele løsneområdet er øvre grense, og begrenset areal flagges.</td><td>Størrelser (standard 2–4), <code>hesselbach_dybde</code> (1 m).</td></tr>
 </table>
 <div class="merk"><b>Husk:</b> T er returperioden til <b>lasten</b> (nysnø på tre døgn). Den sier ikke noe om hvor ofte skredet når vegen. Returnivå ved T ≥ 300 år er ekstrapolert fra ca. 65 år seNorge-data. Salm-gradient og f(ψ) følger sveitsisk praksis og er ikke kalibrert for Norge. Modusene gir ingen sannsynlighet.</div>
+<h3>Høydegradient og klimapunkt (modus A)</h3>
+<p><b>Klimapunkt.</b> seNorge-serien hentes for én 1 km-celle. Standard er arealvektet sentroid av løsneområdene (areal som vekt), flyttet til nærmeste seNorge-celle med data (søk i trinn på 500 m, opptil 3 km; unngår sjøceller). Cellehøyden z<sub>ref</sub> er høyden som seNorge oppgir for cellen (antatt cellens modellhøyde, ikke punktets DTM-høyde). Du kan overstyre punktet i kartsiden: «Velg klimapunkt i kartet», klikk, og punktet lagres i jobbfila som <code>scenario.klimapunkt</code> = [Ø, N] i EPSG:25833. «Bruk standard» fjerner det. Velg et punkt som er representativt for nedbørsregimet, ikke nødvendigvis midt i løsneområdet: ligger punktet langt fra løsneområdene, bør du kontrollere z<sub>ref</sub> i rapporten.</p>
+<p><b>Høydegradient g</b> [m per 100 m] er økning i 3-døgns nysnø per 100 m høydeforskjell mellom løsneområdet og klimapunktet. Salm et al. (1990) bruker 0,05 m per 100 m (sveitsisk praksis, ikke kalibrert for Norge). Formelen: d₀ = (ΔHS₃ + g · Δz/100) · f(ψ), med Δz = z<sub>løsneområde</sub> − z<sub>ref</sub>. Gradienten påvirker bare ΔHS₃ før hellingsfaktoren, og er den samme for alle T. Er løsneområdet lavere enn cellen, blir tillegget negativt, og d₀ klippes ved 0.</p>
+<p><b>Eksempel.</b> ΔHS₃(T100) = 0,80 m ved klimapunktet, løsneområde 300 m over punktet, ψ = 35° (f = 0,713):</p>
+<table>
+<tr><th>g [m per 100 m]</th><th>Tillegg g·Δz/100 [m]</th><th>d₀ [m]</th></tr>
+<tr><td>0</td><td>0</td><td>0,57</td></tr>
+<tr><td>0,05 (standard)</td><td>0,15</td><td>0,68</td></tr>
+<tr><td>0,10</td><td>0,30</td><td>0,78</td></tr>
+</table>
+<p>Standard gradient gir her 19 % høyere d₀ enn uten korreksjon. Ved ψ = 28° er f = 1,0.</p>
 <p><b>Valg i praksis:</b> A når du skal knytte bruddhøyde til returperioder på lasten. B når du vil teste en kjent eller observert bruddhøyde (for eksempel fra Respons, regObs eller feltarbeid), og for kalibrering mot hendelser. C når du vil se spenn i størrelse uten å velge T.</p>
 
 <h2 id="s3">Steg 3 – Simuleringsparametere</h2>
@@ -982,16 +997,84 @@ C:\DATA\avaframe-veg_lokal\avaframe-veg   verktøyet (kjor_jobb.py, lag_rapport.
 <li>Ensemble øker kjøretiden mye (bane × medlemmer). Slå det av for rask test, eller sett <code>"pa": false</code>.</li>
 </ul>
 
-<h2 id="s6">Steg 6 – Lagre jobbfil og kjør</h2>
+<h2 id="s6">Steg 6 – Kjøring (trinn for trinn)</h2>
+<div class="merk"><b>Kartsiden kjører ikke AvaFrame.</b> Den lager bare jobbfila (en .json-fil med innstillingene). Selve beregningen gjøres av Python-skriptet <code>kjor_jobb.py</code> i OSGeo4W Shell, og rapporten lages av <code>lag_rapport.py</code>. Det er tre adskilte steg: <b>kartside → jobbfil → Python → rapport</b>.</div>
+
+<h3>A. Engangsoppsett</h3>
 <ol>
-<li>I kartsiden: «Last ned jobbfil». Flytt <code>jobb_NAVN.json</code> fra Nedlastinger til <code>C:\DATA\avaframe\jobber</code>.</li>
-<li>Åpne jobbfila i VS Code. Er kilden Respons, sett hele stier med skråstrek:<pre>"respons_sti": ["C:/DATA/avaframe/respons/Løsneområder.csv", "C:/DATA/avaframe/respons/Skredløp.csv"],</pre>Kontroller at JSON er gyldig: komma mellom elementer, ingen komma etter siste, ingen løse <code>],</code>.</li>
-<li>Rask test (to simuleringer):<pre>cd /d C:\DATA\avaframe-veg_lokal\avaframe-veg
-python kjor_jobb.py C:\DATA\avaframe\jobber\jobb_NAVN.json C:\DATA\avaframe\resultater\NAVN --maks 2</pre></li>
-<li>Full kjøring: samme kommando uten <code>--maks 2</code>. Kjøringen gjenopptas hvis den avbrytes: ferdige simuleringer i resultatmappa gjenbrukes.</li>
-<li>Rapport:<pre>python lag_rapport.py C:\DATA\avaframe\resultater\NAVN</pre>Åpne <code>rapport.html</code> med dobbeltklikk.</li>
+<li>Lag mappene <code>C:\DATA\avaframe\respons</code>, <code>C:\DATA\avaframe\jobber</code> og <code>C:\DATA\avaframe\resultater</code>. Legg Respons-eksporten i <code>respons</code>.</li>
+<li>Pakk ut <code>avaframe-veg_lokal.zip</code> til <code>C:\DATA\avaframe-veg_lokal</code> (høyreklikk → «Pakk ut alle»). <b>Ikke åpne filene inne i zip-fila</b>: Python finner dem da ikke. Etter utpakking skal <code>kjor_jobb.py</code> ligge i <code>C:\DATA\avaframe-veg_lokal\avaframe-veg</code>. Får du en ekstra mappe (<code>avaframe-veg\avaframe-veg</code>), er det den innerste som er verktøymappa.</li>
+<li>Skru på <b>filnavnutvidelser</b> i Utforsker (Vis → Vis → Filnavnutvidelser). Uten dem ser du ikke om en fil heter <code>jobb_x.json</code> eller <code>jobb_x.json.txt</code>.</li>
+<li>Åpne <b>OSGeo4W Shell</b> (Start-menyen, mappa OSGeo4W). Det er ikke det samme som ledetekst eller PowerShell, og vanlig <code>python</code> der finnes ikke på jobbmaskinen.</li>
 </ol>
-<p class="mute">Kjøretid: en simulering med 10 m celle tok ca. 10 s i test. Ensemble og små celler gir flere minutter per bane. Modus A med fem T-verdier gir fem simuleringer per løsneområde.</p>
+
+<h3>B. Lag jobbfila</h3>
+<ol>
+<li>Åpne <code>kartside\avaframe_veg_jobb.html</code> med dobbeltklikk, sett opp steg 1–5 og trykk «Last ned jobbfil». Fila havner i <b>Nedlastinger</b> som <code>jobb_NAVN.json</code>.</li>
+<li>Flytt (klipp ut, lim inn) fila til <code>C:\DATA\avaframe\jobber</code>.</li>
+<li>Hvis kilden er <b>Respons</b>: åpne jobbfila i VS Code og finn blokken <code>"losne": { … }</code>. Den starter ved <code>"losne":</code> og slutter ved den avsluttende <code>}</code> som hører til den første <code>{</code> etter <code>"losne":</code>. Inne i den står feltet <code>"respons_sti"</code> (ikke <code>"respons_id"</code>, som bare inneholder ID-nummer). Sett inn hele stier med <b>skråstrek</b> (/), ikke bakstrek:
+<pre>"respons_sti": ["C:/DATA/avaframe/respons/Løsneområder.csv", "C:/DATA/avaframe/respons/Skredløp.csv"],</pre>
+Filnavnene må stemme tegn for tegn med det som står i mappa. Se dem med <code>dir C:\DATA\avaframe\respons</code> i skallet.</li>
+<li>Kontroller at JSON er gyldig: tekst i anførselstegn, <b>komma</b> mellom elementer og etter hvert felt unntatt det siste, <b>hakeparenteser</b> [ ] rundt lista med stier, og ingen komma etter siste element. VS Code understreker feil med rødt.</li>
+</ol>
+
+<h3>C. Kjør</h3>
+<ol>
+<li>Gå til verktøymappa og kontroller at skriptet ligger der:
+<pre>cd /d C:\DATA\avaframe-veg_lokal\avaframe-veg
+dir kjor_jobb.py</pre>
+Får du «Systemet finner ikke angitt bane», er stien feil eller zip-fila er ikke pakket ut.</li>
+<li>Finn det faktiske navnet på jobbfila: <code>dir C:\DATA\avaframe\jobber</code>. Eksemplene i manualen bruker <code>jobb_NAVN.json</code> og <code>NAVN</code> som <b>plassholdere</b>. Erstatt dem med det som står i mappelista, ellers får du <code>FileNotFoundError</code>.</li>
+<li><b>Rask test</b> med to simuleringer:
+<pre>python kjor_jobb.py C:\DATA\avaframe\jobber\jobb_NAVN.json C:\DATA\avaframe\resultater\NAVN_test --maks 2</pre></li>
+<li><b>Full kjøring.</b> Bruk en <b>ny resultatmappe for hver kjøring</b> (for eksempel <code>NAVN_v1</code>, <code>NAVN_v2</code>):
+<pre>python kjor_jobb.py C:\DATA\avaframe\jobber\jobb_NAVN.json C:\DATA\avaframe\resultater\NAVN_v1</pre>
+Årsak: ferdige simuleringer i en eksisterende resultatmappe gjenbrukes (slik at avbrutte kjøringer kan fortsettes). Endrer du jobben og kjører til samme mappe, kan gamle rastere bli brukt om igjen (etter lesing av koden, ikke prøvd). Vil du fortsette en avbrutt kjøring, bruk <b>samme</b> jobbfil og samme resultatmappe.</li>
+<li>Vent til skallet skriver <code>Ferdig: …</code>. Ikke lukk vinduet underveis.</li>
+</ol>
+
+<h3>D. Rapport</h3>
+<ol>
+<li><pre>python lag_rapport.py C:\DATA\avaframe\resultater\NAVN_v1</pre></li>
+<li>Åpne <code>C:\DATA\avaframe\resultater\NAVN_v1\rapport.html</code> med dobbeltklikk, <b>eller</b> åpne kartsida og bruk fanen <b>Resultat</b>: velg <code>rapport.html</code> fra resultatmappa, så vises den i kartsida. Bakgrunnskart i rapporten trenger nettilgang.</li>
+</ol>
+
+<h3>Eksempel på jobbfil (Respons, forkortet)</h3>
+<pre>{
+  "navn": "bergsstolen",
+  "omrade_crs": "EPSG:25833",
+  "losne": {
+    "kilde": "respons",
+    "respons_sti": ["C:/DATA/avaframe/respons/Løsneområder.csv",
+                    "C:/DATA/avaframe/respons/Skredløp.csv"],
+    "respons_id": [101, 102]
+  },
+  "scenario": {"modus": "eva", "T": [10, 100]},
+  "simulering": {"celle": 10, "tend": 300},
+  "ensemble": {"pa": false}
+}</pre>
+<p class="mute">Eksempelet viser bare struktur. Ekte jobbfiler fra kartsida har flere felt (blant annet <code>omrade</code>); ikke skriv dem om for hånd, endre bare <code>respons_sti</code> og eventuelt enkeltverdier. Feltnavn og nøstning er hentet fra koden, eksempelet er ikke kjørt som det står.</p>
+
+<h3>Hva skjer i loggen</h3>
+<ul>
+<li>Skallet skriver tid og trinn: henter DTM og veg, lager løsneområder, «simulering x av y», til slutt <code>Ferdig</code>. Lite tekst i flere minutter er normalt under simulering.</li>
+<li><code>CPLE_AppDefined</code>, «EPSG:25833 got from GeoTIFF keys», og advarsler om masked/maskerte verdier er GDAL- og numpy-meldinger som er <b>harmløse</b> i dette oppsettet.</li>
+<li>En rød <code>Traceback</code> avslutter kjøringen. Les <b>siste linje</b>, den sier hva som feilet (se feilsøkingstabellen).</li>
+<li>Kjøretid (fra tester, ikke garantert på din maskin): ca. 10 s per simulering med 10 m celle; 5 m celle og ensemble gir flere minutter per bane. Modus A med fem T-verdier gir fem simuleringer per løsneområde. Start alltid med <code>--maks 2</code>.</li>
+</ul>
+
+<h3>Sjekkliste</h3>
+<ul style="list-style:'☐ ';padding-left:22px">
+<li>Zip er pakket ut, og <code>dir kjor_jobb.py</code> viser fila</li>
+<li>Jobbfila ligger i <code>C:\DATA\avaframe\jobber</code> og navnet er sjekket med <code>dir</code></li>
+<li>Respons: <code>respons_sti</code> (i <code>losne</code>) har hele stier med skråstrek, filnavn kontrollert</li>
+<li>JSON er gyldig i VS Code (ingen røde streker)</li>
+<li>Test med <code>--maks 2</code> gikk gjennom</li>
+<li>Full kjøring til ny resultatmappe</li>
+<li><code>lag_rapport.py</code> kjørt, <code>rapport.html</code> åpnet</li>
+<li>Jobbfil og <code>meta.json</code> lagret sammen med resultatene</li>
+</ul>
+<p class="mute">Ikke testet: eksakt tekst i hver loggmelding og kjøretid på andre maskiner. Meldingene over er de som er sett i øktene i desember 2026.</p>
 
 <h2 id="s7">Steg 7 – Rapport og resultater</h2>
 <h3>Resultatmappa</h3>
@@ -1023,6 +1106,10 @@ python kjor_jobb.py C:\DATA\avaframe\jobber\jobb_NAVN.json C:\DATA\avaframe\resu
 <h2 id="feil">Feilsøking (feil som er sett)</h2>
 <table>
 <tr><th>Melding</th><th>Årsak og tiltak</th></tr>
+<tr><td><code>FileNotFoundError</code> på jobbfila (<code>jobb_NAVN.json</code>)</td><td>Plassholderen NAVN er ikke byttet ut. Kjør <code>dir C:\DATA\avaframe\jobber</code> og bruk det faktiske filnavnet. Sjekk også at fila ikke heter <code>….json.txt</code> (skru på filnavnutvidelser).</td></tr>
+<tr><td><code>FileNotFoundError</code> / <code>Python ble ikke funnet</code> / «kan ikke åpne filen kjor_jobb.py»</td><td>Feil mappe. Kjør <code>cd /d …\avaframe-veg</code> og <code>dir kjor_jobb.py</code>. Zip må være pakket ut, ikke åpnet inne i zip.</td></tr>
+<tr><td><code>respons_sti</code> er tom, eller filen finnes ikke</td><td>Stien står i feil felt (<code>respons_id</code> i stedet for <code>respons_sti</code>), mangler i <code>losne</code>-blokka, eller bruker bakstrek. Bruk hele stier med /.</td></tr>
+<tr><td>Skallet mangler pandas/geopandas/avaframe (<code>ModuleNotFoundError</code>)</td><td>Du kjører ikke i OSGeo4W Shell, eller avaframe er ikke installert for denne Python-en. Bruk OSGeo4W Shell. Installasjon er ikke dekket her.</td></tr>
 <tr><td><code>Python ble ikke funnet</code></td><td>Windows har ikke Python. Bruk OSGeo4W Shell (QGIS).</td></tr>
 <tr><td><code>Systemet finner ikke angitt bane</code> ved <code>cd /d</code></td><td>Mappa er ikke pakket ut, eller stien er feil. Kopier stien fra adressefeltet i Utforsker.</td></tr>
 <tr><td><code>FileNotFoundError … Løsneområder.csv</code></td><td>Filnavnet i <code>respons_sti</code> stemmer ikke med filen i mappa. Sjekk stavemåte og filtype.</td></tr>
@@ -1032,7 +1119,7 @@ python kjor_jobb.py C:\DATA\avaframe\jobber\jobb_NAVN.json C:\DATA\avaframe\resu
 <tr><td><code>CPLE_AppDefined … EPSG:25833 got from GeoTIFF keys</code></td><td>GDAL-advarsel. Kan ignoreres.</td></tr>
 <tr><td><code>Ingen løsneområder i området</code></td><td>Simuleringsområdet dekker ikke de valgte løsneområdene, eller de er mindre enn minste areal.</td></tr>
 <tr><td>Kjøringen går tom for minne</td><td>Sett <code>"parallell": 2</code> i <code>simulering</code>, eller bruk større celle.</td></tr>
-<tr><td>.bat-filer forsvinner</td><td>Sperres trolig av virusprogram. Bruk kommandoene i OSGeo4W Shell.</td></tr>
+<tr><td>.bat-filer forsvinner eller blokkeres</td><td>Sperres trolig av virusprogram eller sikkerhetsregler. Bruk kommandoene i denne veiledningen direkte i OSGeo4W Shell, ikke .bat.</td></tr>
 </table>
 
 <h2 id="forbehold">Forbehold</h2>
@@ -1058,7 +1145,8 @@ const map=L.map('map').setView([61.5,8.5],7);
 const topo=L.tileLayer('https://cache.kartverket.no/v1/wmts/1.0.0/topo/default/webmercator/{z}/{y}/{x}.png',{maxZoom:18,attribution:'© Kartverket'}).addTo(map);
 const osm=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'});
 const losne=L.tileLayer.wms('https://kart.nve.no/enterprise/services/SnoskredAktsomhetLosneOmr/MapServer/WMSServer',{layers:'Losneomr_S2_snoskred_m_skogeffekt',format:'image/png',transparent:true,opacity:.7,attribution:'NVE'});
-L.control.layers({'Kartverket topo':topo,'OpenStreetMap':osm},{'NVE løsneområder snøskred (S2)':losne}).addTo(map);
+const bratt=L.tileLayer.wms('https://kart.nve.no/enterprise/services/Bratthet/MapServer/WMSServer',{layers:'Bratthet_snoskred',format:'image/png',transparent:true,opacity:.6,attribution:'NVE Bratthet (snøskred)'});
+L.control.layers({'Kartverket topo':topo,'OpenStreetMap':osm},{'NVE løsneområder snøskred (S2)':losne,'NVE bratthet snøskred':bratt}).addTo(map);
 L.control.scale({imperial:false}).addTo(map);
 const tegnet=new L.FeatureGroup().addTo(map), losneTegnet=new L.FeatureGroup().addTo(map), egne=L.geoJSON(null,{style:{color:'#b5179e',weight:1}}).addTo(map);
 map.addControl(new L.Control.Draw({draw:{polygon:{allowIntersection:false,showArea:true},rectangle:true,polyline:false,circle:false,marker:false,circlemarker:false},edit:{featureGroup:tegnet}}));
@@ -1072,15 +1160,18 @@ function settOmr(layer){tegnet.clearLayers();tegnet.addLayer(layer);const ll=lay
  $('omrinfo').innerHTML=`Areal ${km2.toFixed(2)} km².`+(km2>25?' <span class="warn">Stort område: mange løsneområder og lang kjøretid.</span>':'');sjekk()}
 function tegnLosne(layer){layer.setStyle({color:'#b5179e',weight:2,fillOpacity:.25});losneTegnet.addLayer(layer);
  const n=losneTegnet.getLayers().length;$('tegninfo').textContent=n+' løsneområder tegnet.';sjekk()}
-map.on(L.Draw.Event.CREATED,e=>{const m=document.querySelector('input[name=tm]:checked').value;if(m==='losne'){tegnLosne(e.layer)}else{settOmr(e.layer)}});
+map.on(L.Draw.Event.CREATED,e=>{let m=document.querySelector('input[name=tm]:checked').value;if(m==='losne'&&!['tegn','egne','respons'].includes($('kilde').value)){m='omr';document.querySelector('input[name=tm][value=omr]').checked=true}if(m==='losne'){tegnLosne(e.layer)}else{settOmr(e.layer)}});
 $('slettlosne').onclick=()=>{losneTegnet.clearLayers();$('tegninfo').textContent='Ingen løsneområder tegnet.';sjekk()};
 map.on(L.Draw.Event.EDITED,e=>e.layers.eachLayer(settOmr));
 map.on(L.Draw.Event.DELETED,()=>{omrade=null;$('omrinfo').textContent='Ikke tegnet.';sjekk()});
 function vis(){const k=$('kilde').value;$('v_nve').classList.toggle('skjult',k!=='nve');$('v_tegn').classList.toggle('skjult',k!=='tegn');$('v_egne').classList.toggle('skjult',k!=='egne');$('v_respons').classList.toggle('skjult',k!=='respons');$('v_pra').classList.toggle('skjult',k!=='pra');
  const m=$('modus').value;['eva','direkte','hesselbach'].forEach(x=>$('m_'+x).classList.toggle('skjult',m!==x));
- if($('kilde').value==='nve'&&!map.hasLayer(losne)){losne.addTo(map);$('vnve').checked=true}sjekk()}
+ if($('kilde').value==='nve'&&!map.hasLayer(losne)){losne.addTo(map);$('vnve').checked=true}
+ if(k!=='tegn'){const r=document.querySelector('input[name=tm][value=omr]');if(r)r.checked=true}sjekk()}
 $('vnve').onchange=()=>{$('vnve').checked?losne.addTo(map):map.removeLayer(losne)};
-map.on('overlayadd overlayremove',()=>{$('vnve').checked=map.hasLayer(losne)});
+$('vbratt').onchange=()=>{$('vbratt').checked?bratt.addTo(map):map.removeLayer(bratt)};
+$('brattop').oninput=()=>bratt.setOpacity(+$('brattop').value/100);
+map.on('overlayadd overlayremove',()=>{$('vnve').checked=map.hasLayer(losne);$('vbratt').checked=map.hasLayer(bratt)});
 function visFane(f){const m=f==='manual';if(f==='manual'){const p=$('manual');p.classList.toggle('skjult');if(!p.classList.contains('skjult')&&!$('manualramme').srcdoc)$('manualramme').srcdoc=$('manualkilde').textContent;$('tManual').classList.toggle('aktiv',!p.classList.contains('skjult'))}
  else{const res=f==='res',kl=f==='kart',jb=f==='jobb';$('map').classList.toggle('skjult',res||kl);$('side').classList.toggle('skjult',res||kl);$('resvis').classList.toggle('skjult',!res);$('kartleg').classList.toggle('skjult',!kl);$('tJobb').classList.toggle('aktiv',jb);$('tRes').classList.toggle('aktiv',res);$('tKart').classList.toggle('aktiv',kl);if(kl&&window.klInvalidate)window.klInvalidate()}
  setTimeout(()=>map.invalidateSize(),50)}
@@ -1167,8 +1258,16 @@ $('respomr').onclick=e=>{e.preventDefault();const v=respFeat.filter(f=>respValgt
  const r=[[sw[0]-200,sw[1]-200],[ne[0]+200,sw[1]-200],[ne[0]+200,ne[1]+200],[sw[0]-200,ne[1]+200]].map(c=>proj4('EPSG:25833','EPSG:4326',c));
  settOmr(L.polygon(r.map(c=>[c[1],c[0]])))};
 $('resp').oninput=sjekk;
+let kp=null,kpMark=null,kpVent=false;
+function kpSett(ll){kp=proj4('EPSG:4326','EPSG:25833',[ll.lng,ll.lat]).map(Math.round);if(kpMark)map.removeLayer(kpMark);
+ kpMark=L.circleMarker(ll,{radius:7,color:'#d00',weight:3,fillOpacity:.4}).bindTooltip('Klimapunkt').addTo(map);
+ $('kpinfo').textContent='Klimapunkt (EPSG:25833): Ø '+kp[0]+', N '+kp[1]+'. Brukes til nærmeste seNorge-landcelle.'}
+$('kpvelg').onclick=()=>{kpVent=true;$('kpinfo').textContent='Klikk i kartet for å sette klimapunkt.';map.getContainer().style.cursor='crosshair'};
+map.on('click',e=>{if(!kpVent)return;kpVent=false;map.getContainer().style.cursor='';kpSett(e.latlng)});
+$('kpfjern').onclick=()=>{kp=null;kpVent=false;map.getContainer().style.cursor='';if(kpMark){map.removeLayer(kpMark);kpMark=null}
+ $('kpinfo').textContent='Klimapunkt: arealvektet sentroid av løsneområdene, nærmeste seNorge-landcelle (1 km). Klikk i kartet for å overstyre.'};
 function omreg(c){return typeof c[0]==='number'?proj4('EPSG:25833','EPSG:4326',c):c.map(omreg)}
-function sjekk(){const k=$('kilde').value;let ok=!!omrade||(k==='respons'&&respValgt.size>0),msg=ok?'':'Tegn et område.';
+function sjekk(){const k=$('kilde').value;let ok=!!omrade||(k==='respons'&&respValgt.size>0),msg=ok?'':(k==='tegn'?'Tegn et område.':'Tegn simuleringsområdet først (polygonverktøyet i kartet, «simuleringsområde» valgt over). Løsneområdene hentes automatisk fra '+({nve:'NVE aktsomhetskart',pra:'PRA-beregningen',svv:'SVV-løsneområdene'}[k]||'kilden')+' innenfor området.');
  if(ok&&k==='egne'&&!egneFC){ok=false;msg='Last opp polygoner.'}
  if(ok&&k==='respons'&&!$('resp').value.trim()){ok=false;msg='Oppgi sti til Respons-fila.'}
  if(ok&&k==='tegn'&&!losneTegnet.getLayers().length){ok=false;msg='Tegn minst ett løsneområde (velg «løsneområde» i tegneverktøyet).'}
@@ -1178,7 +1277,7 @@ $('last').onclick=()=>{const m=$('modus').value;let k=$('kilde').value;
  let fcTegn=null;if(k==='tegn'){fcTegn=losneTegnet.toGeoJSON();fcTegn.features.forEach(f=>{f.geometry.coordinates=f.geometry.coordinates.map(r=>r.map(c=>[+c[0].toFixed(6),+c[1].toFixed(6)]))});k='egne'}
  const j={versjon:1,navn:$('navn').value.trim().replace(/[^\wæøåÆØÅ-]+/g,'_')||'jobb',laget:new Date().toISOString(),omrade,omrade_crs:'EPSG:4326',
  losne:{kilde:k,respons_sti:k==='respons'?$('resp').value.split('\n').map(x=>x.trim()).filter(Boolean):null,respons_id:k==='respons'?[...respValgt]:[],skogeffekt:$('skog').checked,polygoner:fcTegn?fcTegn:(egneFC?egneFC.fc:null),polygoner_crs:fcTegn?'EPSG:4326':(egneFC?egneFC.crs:'EPSG:4326'),min_areal_m2:+$('minareal').value,pra:{hs:+$('hs').value,vind:$('vind').value}},
- scenario:{modus:m,T:[...document.querySelectorAll('#Tvalg input:checked')].map(i=>+i.value),grad_m_per_100m:+$('grad').value,
+ scenario:{modus:m,T:[...document.querySelectorAll('#Tvalg input:checked')].map(i=>+i.value),grad_m_per_100m:+$('grad').value,klimapunkt:kp,
   d0:m==='direkte'?{alle:+$('d0').value}:{},d0_fra_losneomrade:m==='direkte'&&$('d0fra').checked,storrelser:[...document.querySelectorAll('#Svalg input:checked')].map(i=>+i.value)},
  simulering:{celle:+$('celle').value,friksjon:$('frikt').value,tend:+$('tend').value},
  vegsjekk:{pft_terskel:+$('pft').value,trykk_kpa:[1,10,30]},
