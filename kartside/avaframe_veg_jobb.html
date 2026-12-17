@@ -718,10 +718,40 @@ button:disabled{opacity:.45;cursor:not-allowed}
 .skjult{display:none}
 #status{margin-top:8px;font-size:12px}
 @media (max-width:760px){#rad{flex-direction:column}#map{height:60vh;flex:none}aside{width:100%;border-left:0;border-top:1px solid var(--line)}#manual{width:100%;height:50vh}}
+/* ---- Kartlegging fra bilder ---- */
+#kartleg{flex:1;display:flex;min-width:0;min-height:0;font-size:13px}
+#kartleg.skjult{display:none}
+#kartleg button{width:auto;margin:0;padding:3px 8px;background:var(--bg);color:var(--ink);border:1px solid var(--mute);border-radius:3px;font-weight:400;cursor:pointer}
+#kartleg button:hover{filter:brightness(.93)}
+#kartleg button.on{background:#ffd54f;color:#222;border-color:#b8860b}
+#kartleg label{display:inline-block;margin:0 6px 0 0}
+#kartleg input[type=number],#kartleg input[type=text],#kartleg select,#kartleg textarea{width:auto;padding:2px;font:inherit}
+#kl_left{width:42%;display:flex;flex-direction:column;border-right:1px solid var(--line);min-width:260px;background:var(--panel)}
+#kl_imgbox{flex:1;background:#222;display:flex;align-items:center;justify-content:center;min-height:0;position:relative}
+#kl_imgbox img{max-width:100%;max-height:100%;cursor:zoom-in}
+#kl_tom{display:none;position:absolute;color:#ddd;padding:20px;text-align:center;max-width:420px;line-height:1.5}
+#kl_cap{padding:4px 8px;font-size:12px;min-height:22px}
+#kl_thumbs{display:flex;gap:4px;overflow-x:auto;padding:4px;background:var(--line)}
+#kl_thumbs img{height:56px;border:2px solid transparent;cursor:pointer}
+#kl_thumbs img.sel{border-color:#e65100}
+#kl_info{padding:6px 8px;border-top:1px solid var(--line);max-height:22%;overflow:auto;font-size:12px}
+#kl_right{flex:1;display:flex;flex-direction:column;min-width:0}
+#kartleg .tb{padding:5px 8px;background:var(--panel);border-bottom:1px solid var(--line);display:flex;flex-wrap:wrap;gap:5px;align-items:center}
+#kl_map{flex:1;min-height:200px}
+#kl_side{padding:6px 8px;background:var(--panel);border-top:1px solid var(--line);max-height:34%;overflow:auto}
+#kl_side table{border-collapse:collapse}#kl_side td{padding:1px 6px 1px 0}
+#kartleg .g{display:inline-block;margin-right:12px;white-space:nowrap}
+#kl_ov{display:none;position:fixed;inset:0;background:#000e;z-index:9999;overflow:hidden}
+#kl_ov img{position:absolute;top:0;left:0;transform-origin:0 0;cursor:grab;user-select:none;-webkit-user-drag:none;max-width:none}
+#kl_ovx{position:fixed;top:8px;right:14px;color:#fff;font-size:30px;cursor:pointer;z-index:10000}
+#kartleg .vh{width:12px;height:12px;border-radius:50%;background:#fff;border:2px solid #d32f2f;cursor:move}
+#kl_msg{color:#b00;font-size:12px}
+@media (max-width:760px){#kartleg{flex-direction:column}#kl_left{width:100%;height:45vh}}
 </style>
 </head>
 <body>
-<div id="topp"><button class="tabb" id="tManual">☰ Manual</button><button class="tabb aktiv" id="tJobb">Jobbfil (kart)</button><button class="tabb" id="tRes">Resultat</button><span class="mute" style="margin-left:auto">AvaFrame veg – frittstående, åpnes lokalt</span></div>
+<div id="kl_ov"><span id="kl_ovx">✕</span><img id="kl_ovi"></div>
+<div id="topp"><button class="tabb" id="tManual">☰ Manual</button><button class="tabb aktiv" id="tJobb">Jobbfil (kart)</button><button class="tabb" id="tRes">Resultat</button><button class="tabb" id="tKart">Kartlegging (bilder)</button><span class="mute" style="margin-left:auto">AvaFrame veg – frittstående, åpnes lokalt</span></div>
 <div id="rad">
 <div id="manual" class="skjult"><iframe id="manualramme" title="Manual"></iframe></div>
 <div id="map"></div>
@@ -800,6 +830,46 @@ button:disabled{opacity:.45;cursor:not-allowed}
 <button id="last" disabled>Last ned jobbfil</button>
 <div id="status" class="mute"></div>
 </aside>
+<div id="kartleg" class="skjult">
+ <div id="kl_left">
+  <div class="tb">
+   <button id="kl_prev">◀</button><select id="kl_sel" style="max-width:300px"></select><button id="kl_next">▶</button>
+   <span id="kl_prog" class="mute"></span>
+  </div>
+  <div id="kl_imgbox"><div id="kl_tom"><b>Last inn skreddatafil</b><br>Fanen leser skredliste og bilder fra en lokal fil (regObs-data ligger ikke i repoet). Trykk «Last inn skreddatafil» til høyre.</div><img id="kl_im"></div>
+  <div id="kl_cap"></div><div id="kl_thumbs"></div>
+  <div id="kl_info"></div>
+ </div>
+ <div id="kl_right">
+  <div class="tb">
+   <button id="kl_bdata">Last inn skreddatafil</button><input type="file" id="kl_fdata" accept=".json" style="display:none"><span id="kl_dinfo" class="mute"></span>
+   <button id="kl_bfile" title="Skriver alle endringer til en fil du velger (Chrome/Edge)">Autolagre til fil…</button>
+   <button id="kl_bsave">Last ned vurderinger</button>
+   <button id="kl_bload">Last inn vurderinger</button><input type="file" id="kl_fload" accept=".json" style="display:none">
+   <span id="kl_msg"></span>
+  </div>
+  <div class="tb">
+   <b>Tegn:</b>
+   <button data-t="losne" style="border-color:#d32f2f">Løsneområde ▢</button>
+   <button data-t="bruddkant" style="border-color:#ef6c00">Bruddkant ╱</button>
+   <button data-t="lop" style="border-color:#1565c0">Skredløp/utløp ╱</button>
+   <button data-t="avsetning" style="border-color:#2e7d32">Avsetning ▢</button>
+   <button id="kl_bfin">Fullfør (dobbeltklikk / Enter)</button><button id="kl_bundo">Angre siste punkt</button>
+   <button id="kl_bdel">Slett valgt</button><button id="kl_bclr">Slett alle</button>
+   <button id="kl_bz">Hent høyder (Kartverket)</button>
+   <label><input type="checkbox" id="kl_lbr"> NVE bratthet</label>
+   <label><input type="checkbox" id="kl_llo"> NVE løsneområder (S2)</label>
+  </div>
+  <div class="tb">
+   <button id="kl_btojob" style="background:var(--acc);color:#fff">Bruk løsneområdene i jobben (Egne polygoner)</button>
+   <button id="kl_bexp1">Løsneområder (GeoJSON)</button>
+   <button id="kl_bexp2">Alt (GeoJSON)</button>
+   <button id="kl_bexp3">Alt (CSV, WKT 4326 + 25833)</button>
+  </div>
+  <div id="kl_map"></div>
+  <div id="kl_side"></div>
+ </div>
+</div>
 <div id="resvis" class="skjult"><div id="resbar"><label>Velg <code>rapport.html</code> fra resultatmappa (for eksempel <code>C:\DATA\avaframe\resultater\NAVN\rapport.html</code>) <input type="file" id="resfil" accept=".html,.htm"></label><div class="mute">Rapporten leses lokalt og vises under. Kartfliser (bakgrunnskart) i rapporten trenger nettilgang, resten virker uten.</div></div><iframe id="resramme" title="Resultat"></iframe></div>
 </div>
 <script type="text/plain" id="manualkilde"><!doctype html>
@@ -973,6 +1043,13 @@ python kjor_jobb.py C:\DATA\avaframe\jobber\jobb_NAVN.json C:\DATA\avaframe\resu
 <li>Ensemblet varierer bare d₀.</li>
 <li>Utløpet påvirkes av terrengmodellens oppløsning og celle, tEnd og buffer. Sjekk alltid at utløpet ikke er avskåret.</li>
 </ul>
+<h2>Kartlegging fra regObs-bilder (fane)</h2>
+<p>Fanen «Kartlegging (bilder)» brukes til å overføre informasjon fra skredbilder til kart: løsneområde, bruddkant, skredløp (utløp) og avsetning tegnes ved siden av bildene. Skredliste og bilder ligger ikke i repoet. Fanen leser dem fra en lokal datafil (JSON) som åpnes med «Last inn skreddatafil».</p>
+<ul><li>«Hent høyder» slår opp DTM 1 m fra Kartverket for tegningene og gir areal, bruddkantlengde, horisontal skredløpslengde L, høyeste og laveste punkt, H og α = atan(H/L). Arealet er horisontalt.</li>
+<li>Øvre løsnekote og bruddhøyde er din tolkning av bildene. Kalibrerbart (ja, kanskje, nei), kvalitet og notat lagres per skred.</li>
+<li>Tegninger lagres i nettleseren (felt for filplassering). «Autolagre til fil» (Chrome/Edge) og «Last ned vurderinger» gir sikkerhetskopi.</li>
+<li>«Bruk løsneområdene i jobben» legger de tegnede løsneområdene inn som kilden «Egne polygoner» i fanen Jobbfil (kart). Bruddhøyden følger med i feltet thickness og brukes som d₀ ved «Bruk d₀ fra løsneområdet».</li>
+<li>Bildeopphavsrett og observatørdata: bruk bare til eget arbeid, og legg ikke datafila i det offentlige repoet.</li></ul>
 </body></html>
 </script>
 <script>
@@ -1005,9 +1082,9 @@ function vis(){const k=$('kilde').value;$('v_nve').classList.toggle('skjult',k!=
 $('vnve').onchange=()=>{$('vnve').checked?losne.addTo(map):map.removeLayer(losne)};
 map.on('overlayadd overlayremove',()=>{$('vnve').checked=map.hasLayer(losne)});
 function visFane(f){const m=f==='manual';if(f==='manual'){const p=$('manual');p.classList.toggle('skjult');if(!p.classList.contains('skjult')&&!$('manualramme').srcdoc)$('manualramme').srcdoc=$('manualkilde').textContent;$('tManual').classList.toggle('aktiv',!p.classList.contains('skjult'))}
- else{const res=f==='res';$('map').classList.toggle('skjult',res);$('side').classList.toggle('skjult',res);$('resvis').classList.toggle('skjult',!res);$('tJobb').classList.toggle('aktiv',!res);$('tRes').classList.toggle('aktiv',res)}
+ else{const res=f==='res',kl=f==='kart',jb=f==='jobb';$('map').classList.toggle('skjult',res||kl);$('side').classList.toggle('skjult',res||kl);$('resvis').classList.toggle('skjult',!res);$('kartleg').classList.toggle('skjult',!kl);$('tJobb').classList.toggle('aktiv',jb);$('tRes').classList.toggle('aktiv',res);$('tKart').classList.toggle('aktiv',kl);if(kl&&window.klInvalidate)window.klInvalidate()}
  setTimeout(()=>map.invalidateSize(),50)}
-$('tManual').onclick=()=>visFane('manual');$('tJobb').onclick=()=>visFane('jobb');$('tRes').onclick=()=>visFane('res');
+$('tManual').onclick=()=>visFane('manual');$('tJobb').onclick=()=>visFane('jobb');$('tRes').onclick=()=>visFane('res');$('tKart').onclick=()=>visFane('kart');
 $('resfil').onchange=async e=>{const f=e.target.files[0];if(!f)return;let t=await f.text();
  const css=$('lflCss').textContent,js=$('lflJs').textContent.split('</script').join('<\/script');
  t=t.replace(/<link rel="stylesheet" href="https:\/\/cdn\.jsdelivr\.net\/npm\/leaflet@[^"]*">/,()=>'<style>'+css+'</style>')
@@ -1108,6 +1185,163 @@ $('last').onclick=()=>{const m=$('modus').value;let k=$('kilde').value;
  ensemble:{pa:$('ens').checked,medlemmer:+$('medl').value,naer_veg_m:+$('naer').value}};
  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(j,null,1)],{type:'application/json'}));a.download=`jobb_${j.navn}.json`;a.click();
  $('status').innerHTML=`Lagret <b>jobb_${j.navn}.json</b>. Flytt den til jobbmappa${k==='respons'?', sett hele stier i <code>respons_sti</code>':''}, og kjør i OSGeo4W Shell:<br><code>cd /d C:\\DATA\\avaframe-veg_lokal\\avaframe-veg<br>python kjor_jobb.py C:\\DATA\\avaframe\\jobber\\jobb_${j.navn}.json C:\\DATA\\avaframe\\resultater\\${j.navn} --maks 2<br>python lag_rapport.py C:\\DATA\\avaframe\\resultater\\${j.navn}</code>`};
+// ---------- Kartlegging fra regObs-bilder (egen fane) ----------
+(function(){
+const Q=id=>document.getElementById('kl_'+id);
+let D=[];
+const KEY='kartleg_v1';
+let S=JSON.parse(localStorage.getItem(KEY)||'{}');
+let cur=0,imi=0,mode=null,draft=null,selF=null,fh=null;
+const TYP={losne:{n:'Løsneområde',poly:1,c:'#d32f2f'},avsetning:{n:'Avsetning',poly:1,c:'#2e7d32'},bruddkant:{n:'Bruddkant',poly:0,c:'#ef6c00'},lop:{n:'Skredløp',poly:0,c:'#1565c0'}};
+/* ---- koordinater ---- */
+function utm33(lat,lon){const a=6378137,f=1/298.257222101,k0=.9996,E0=5e5,n=f/(2-f),A=a/(1+n)*(1+n*n/4+n**4/64),al=[n/2-2*n*n/3+5*n**3/16,13*n*n/48-3*n**3/5,61*n**3/240];
+const phi=lat*Math.PI/180,lam=(lon-15)*Math.PI/180,e=2*Math.sqrt(n)/(1+n);
+const t=Math.sinh(Math.atanh(Math.sin(phi))-e*Math.atanh(e*Math.sin(phi)));
+const xi=Math.atan2(t,Math.cos(lam)),eta=Math.atanh(Math.sin(lam)/Math.sqrt(1+t*t));let E=eta,N=xi;
+for(let j=0;j<3;j++){E+=al[j]*Math.cos(2*(j+1)*xi)*Math.sinh(2*(j+1)*eta);N+=al[j]*Math.sin(2*(j+1)*xi)*Math.cosh(2*(j+1)*eta)}
+return [E0+k0*A*E,k0*A*N]}
+const len=p=>{let s=0;for(let i=1;i<p.length;i++){const a=utm33(...p[i-1]),b=utm33(...p[i]);s+=Math.hypot(a[0]-b[0],a[1]-b[1])}return s};
+const area=p=>{if(p.length<3)return 0;const q=p.map(x=>utm33(...x));let s=0;for(let i=0;i<q.length;i++){const a=q[i],b=q[(i+1)%q.length];s+=a[0]*b[1]-b[0]*a[1]}return Math.abs(s)/2};
+/* ---- tilstand ---- */
+function st(id){return S[id]||(S[id]={feats:[],top:'',bh:'',q:'',ok:'',note:'',done:false})}
+let fileH=null,saveT=null;
+function save(){localStorage.setItem(KEY,JSON.stringify(S));clearTimeout(saveT);saveT=setTimeout(async()=>{if(fileH){try{const w=await fileH.createWritable();await w.write(JSON.stringify(S));await w.close();msg('Lagret til fil '+new Date().toLocaleTimeString())}catch(e){msg('Filskriving feilet: '+e.message)}}},400);prog()}
+function msg(t){Q('msg').textContent=t}
+function prog(){const d=D.filter(x=>(S[x.id]||{}).done).length;Q('prog').textContent=d+' / '+D.length+' ferdig';
+[...Q('sel').options].forEach((o,i)=>{const x=D[i],s=S[x.id]||{};o.textContent=(s.done?'✓ ':(s.feats&&s.feats.length?'… ':'○ '))+x.d+' · '+x.reg+' · str. '+x.s+' · '+x.id+(x.sted?' · '+x.sted:'')})}
+/* ---- kart ---- */
+const map=L.map('kl_map',{doubleClickZoom:false});
+const topo=L.tileLayer('https://cache.kartverket.no/v1/wmts/1.0.0/topo/default/webmercator/{z}/{y}/{x}.png',{maxZoom:20,maxNativeZoom:18,attribution:'© Kartverket'}).addTo(map);
+const gra=L.tileLayer('https://cache.kartverket.no/v1/wmts/1.0.0/topograatone/default/webmercator/{z}/{y}/{x}.png',{maxZoom:20,maxNativeZoom:18,attribution:'© Kartverket'});
+const osm=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'});
+const bratt=L.tileLayer.wms('https://kart.nve.no/enterprise/services/Bratthet/MapServer/WMSServer',{layers:'Bratthet_snoskred',format:'image/png',transparent:true,opacity:.6,attribution:'NVE'});
+const losneL=L.tileLayer.wms('https://kart.nve.no/enterprise/services/SnoskredAktsomhetLosneOmr/MapServer/WMSServer',{layers:'Losneomr_S2_snoskred_m_skogeffekt',format:'image/png',transparent:true,opacity:.6,attribution:'NVE'});
+L.control.layers({'Kartverket topo':topo,'Kartverket gråtone':gra,'OpenStreetMap':osm},{},{collapsed:true}).addTo(map);
+L.control.scale({imperial:false}).addTo(map);
+
+let terr=0;
+[topo,gra].forEach(l=>l.on('tileerror',()=>{terr++;if(terr==6){msg('Kartverket-fliser laster ikke ('+location.protocol+'). Bytter til OpenStreetMap; prøv lagvelgeren øverst til høyre.');if(map.hasLayer(topo)){map.removeLayer(topo);osm.addTo(map)}}}));
+osm.on('tileerror',()=>msg('Ingen kartfliser lastes fra nettverket ditt. Tegning og høyder virker likevel mot de røde/grønne regObs-punktene.'));
+setTimeout(()=>{if(!document.querySelector('.leaflet-tile-loaded'))msg('Ingen kartfliser vises ennå. Sjekk nettforbindelse eller velg annet bakgrunnskart (lagvelger øverst til høyre).')},6000);
+Q('lbr').onchange=e=>e.target.checked?bratt.addTo(map):map.removeLayer(bratt);
+Q('llo').onchange=e=>e.target.checked?losneL.addTo(map):map.removeLayer(losneL);
+const G=L.layerGroup().addTo(map),H=L.layerGroup().addTo(map),R=L.layerGroup().addTo(map);
+function pin(p,c,txt){return L.circleMarker(p,{radius:6,color:'#000',weight:1,fillColor:c,fillOpacity:1}).bindTooltip(txt)}
+function drawAll(){G.clearLayers();H.clearLayers();const s=st(D[cur].id);
+ s.feats.forEach(f=>{const t=TYP[f.type];const o={color:t.c,weight:f.id===selF?4:2,fillOpacity:.25};
+  const l=t.poly?L.polygon(f.pts,o):L.polyline(f.pts,o);l.bindTooltip(t.n+(t.poly?' '+Math.round(area(f.pts))+' m²':' '+Math.round(len(f.pts))+' m'));
+  l.on('click',ev=>{if(mode)return;L.DomEvent.stopPropagation(ev);selF=f.id;drawAll();side()});G.addLayer(l)});
+ const f=s.feats.find(x=>x.id===selF);
+ if(f&&!draft){f.pts.forEach((p,i)=>{const m=L.marker(p,{draggable:true,icon:L.divIcon({className:'',html:'<div class="vh"></div>',iconSize:[12,12],iconAnchor:[6,6]})});
+  m.on('drag',e=>{f.pts[i]=[e.latlng.lat,e.latlng.lng]});m.on('dragend',()=>{save();drawAll();side()});
+  m.on('contextmenu',()=>{const mn=TYP[f.type].poly?3:2;if(f.pts.length>mn){f.pts.splice(i,1);save();drawAll();side()}});H.addLayer(m)})}
+ if(draft){const t=TYP[draft.type];H.addLayer(t.poly&&draft.pts.length>2?L.polygon(draft.pts,{color:t.c,dashArray:'4',fillOpacity:.1}):L.polyline(draft.pts,{color:t.c,dashArray:'4'}));
+  draft.pts.forEach(p=>H.addLayer(L.circleMarker(p,{radius:4,color:t.c,fillColor:'#fff',fillOpacity:1})))}}
+function refLayer(){R.clearLayers();const x=D[cur];
+ R.addLayer(pin([x.lat,x.lon],'#fff0','regObs-punkt (observasjon)').setStyle({fillOpacity:0,color:'#7b1fa2',radius:9}));
+ if(x.sl&&x.tl){const a=[+x.sl,+x.so],b=[+x.tl,+x.to];R.addLayer(pin(a,'#ff1744','regObs start'));R.addLayer(pin(b,'#00c853','regObs stopp'));R.addLayer(L.polyline([a,b],{color:'#d32f2f',dashArray:'6 6',weight:2}))}}
+function fit(){const x=D[cur];const s=st(x.id);let pts=[[x.lat,x.lon]];if(x.sl&&x.tl)pts.push([+x.sl,+x.so],[+x.tl,+x.to]);s.feats.forEach(f=>pts.push(...f.pts));
+ const b=L.latLngBounds(pts);map.fitBounds(b.pad(.6),{maxZoom:16})}
+/* ---- tegning ---- */
+function setMode(m){mode=m;draft=null;document.querySelectorAll('#kartleg .tb button[data-t]').forEach(b=>b.classList.toggle('on',b.dataset.t===m));map.getContainer().style.cursor=m?'crosshair':'';drawAll()}
+document.querySelectorAll('#kartleg .tb button[data-t]').forEach(b=>b.onclick=()=>{selF=null;setMode(mode===b.dataset.t?null:b.dataset.t)});
+let lastC=null;
+map.on('click',e=>{if(!mode)return;if(!draft)draft={type:mode,pts:[]};
+ const now=Date.now(),pp=e.containerPoint;
+ if(lastC&&now-lastC.t<500&&Math.hypot(pp.x-lastC.p.x,pp.y-lastC.p.y)<6&&draft.pts.length>=(TYP[draft.type].poly?3:2)){lastC=null;finish();return}
+ lastC={t:now,p:pp};draft.pts.push([e.latlng.lat,e.latlng.lng]);drawAll()});
+function finish(){if(!draft)return;const t=TYP[draft.type];if(draft.pts.length<(t.poly?3:2)){msg('For få punkter');return}
+ const f={id:'f'+Date.now(),type:draft.type,pts:draft.pts};st(D[cur].id).feats.push(f);selF=f.id;draft=null;setMode(null);save();drawAll();side()}
+map.on('dblclick',e=>{if(draft){if(draft.pts.length&&Math.abs(draft.pts.length)>0){/* dobbeltklikk la til to punkt */draft.pts.pop();}finish()}});
+Q('bfin').onclick=finish;
+Q('bundo').onclick=()=>{if(draft){draft.pts.pop();if(!draft.pts.length)draft=null;drawAll()}else{const s=st(D[cur].id);s.feats.pop();selF=null;save();drawAll();side()}};
+Q('bdel').onclick=()=>{const s=st(D[cur].id);s.feats=s.feats.filter(f=>f.id!==selF);selF=null;save();drawAll();side()};
+Q('bclr').onclick=()=>{if(confirm('Slette alle tegninger for dette skredet?')){st(D[cur].id).feats=[];selF=null;save();drawAll();side()}};
+document.addEventListener('keydown',e=>{if(document.getElementById('kartleg').classList.contains('skjult')||e.target.matches('input,textarea,select'))return;if(e.key=='Escape'){draft=null;setMode(null)}if(e.key=='Enter')finish();if(e.key=='ArrowRight')go(1);if(e.key=='ArrowLeft')go(-1)});
+/* ---- høyder ---- */
+const zc={};
+async function hz(p){const k=p[0].toFixed(5)+','+p[1].toFixed(5);if(k in zc)return zc[k];
+ const r=await fetch('https://ws.geonorge.no/hoydedata/v1/punkt?nord='+p[0]+'&ost='+p[1]+'&koordsys=4326');const j=await r.json();const z=j.punkter&&j.punkter[0]&&j.punkter[0].z;zc[k]=z==null?null:z;return zc[k]}
+Q('bz').onclick=async()=>{const s=st(D[cur].id);msg('Henter høyder…');try{
+ for(const f of s.feats){f.z=[];for(const p of f.pts)f.z.push(await hz(p))}save();msg('Høyder hentet (Kartverket DTM)');side()}catch(e){msg('Høydeoppslag feilet: '+e.message)}};
+function stats(s){const o={};const zs=t=>s.feats.filter(f=>f.type===t&&f.z);
+ const top=[];[...zs('losne'),...zs('bruddkant')].forEach(f=>f.z.forEach(z=>z!=null&&top.push(z)));if(top.length)o.topp=Math.max(...top);
+ const lp=zs('lop');if(lp.length){const f=lp.reduce((a,b)=>len(a.pts)>len(b.pts)?a:b);const zz=f.z.filter(z=>z!=null);if(zz.length){o.lopStart=f.z[0];o.lopStopp=f.z[f.z.length-1]}}
+ const L_=s.feats.filter(f=>f.type==='lop');if(L_.length){o.L=Math.max(...L_.map(f=>len(f.pts)))}
+ const A=s.feats.filter(f=>f.type==='losne').reduce((a,f)=>a+area(f.pts),0);if(A)o.A=A;
+ const B=s.feats.filter(f=>f.type==='bruddkant');if(B.length)o.B=Math.max(...B.map(f=>len(f.pts)));
+ const top2=s.top!==''&&!isNaN(+s.top)?+s.top:o.topp;if(top2!=null&&o.lopStopp!=null&&o.L){o.H=top2-o.lopStopp;o.alfa=Math.atan(o.H/o.L)*180/Math.PI;o.topBrukt=top2}
+ return o}
+function side(){const x=D[cur],s=st(x.id),o=stats(s);const f=s.feats.find(z=>z.id===selF);
+ const n=(v,d=0)=>v==null?'–':(+v).toFixed(d);
+ Q('side').innerHTML=`<div style="display:flex;flex-wrap:wrap;gap:6px 18px">
+ <div><b>Målt fra tegningene</b><table>
+ <tr><td>Løsneområde (horisontalt)</td><td>${o.A?n(o.A)+' m²':'–'}</td></tr>
+ <tr><td>Bruddkant, lengde</td><td>${o.B?n(o.B)+' m':'–'}</td></tr>
+ <tr><td>Skredløp, horisontal lengde L</td><td>${o.L?n(o.L)+' m':'–'}</td></tr>
+ <tr><td>Høyeste punkt i løsneområde/bruddkant</td><td>${n(o.topp)} moh</td></tr>
+ <tr><td>Skredløp start / stopp</td><td>${n(o.lopStart)} / ${n(o.lopStopp)} moh</td></tr>
+ <tr><td>H (topp − stopp), α = atan(H/L)</td><td>${o.H!=null?n(o.H)+' m, α = '+n(o.alfa,1)+'°':'–'}</td></tr></table>
+ <div style="font-size:11px;color:#666">Trykk «Hent høyder» etter tegning. Høyder fra Kartverket DTM 1 m.</div></div>
+ <div><b>Dine vurderinger</b><br>
+ <span class="g">Øvre løsnekote (moh): <input type="number" id="kl_ftop" style="width:70px" value="${s.top}"></span>
+ <span class="g">Bruddhøyde (m): <input type="number" id="kl_fbh" step=".1" style="width:60px" value="${s.bh}" placeholder="${x.bh||''}"></span><br>
+ <span class="g">Kalibrerbart: <select id="kl_fok"><option value="">?</option><option ${s.ok=='ja'?'selected':''} value="ja">ja</option><option ${s.ok=='kanskje'?'selected':''} value="kanskje">kanskje</option><option ${s.ok=='nei'?'selected':''} value="nei">nei</option></select></span>
+ <span class="g">Kvalitet: <select id="kl_fq"><option value="">?</option><option ${s.q=='god'?'selected':''} value="god">god</option><option ${s.q=='middels'?'selected':''} value="middels">middels</option><option ${s.q=='darlig'?'selected':''} value="darlig">dårlig</option></select></span>
+ <span class="g"><label><input type="checkbox" id="kl_fdone" ${s.done?'checked':''}> ferdig</label></span><br>
+ <textarea id="kl_fnote" rows="2" style="width:340px" placeholder="Notat (hva er sikkert / usikkert)">${s.note.replace(/</g,'&lt;')}</textarea></div>
+ <div><b>Valgt: ${f?TYP[f.type].n:'ingen'}</b> <span style="color:#666">(klikk på en tegning; høyreklikk et hjørne for å slette det)</span></div></div>`;
+ ['ftop','fbh','fok','fq','fnote'].forEach(i=>Q(i).oninput=Q(i).onchange=()=>{s.top=Q('ftop').value;s.bh=Q('fbh').value;s.ok=Q('fok').value;s.q=Q('fq').value;s.note=Q('fnote').value;save()});
+ Q('ftop').onchange=()=>{s.top=Q('ftop').value;save();side()};
+ Q('fdone').onchange=()=>{s.done=Q('fdone').checked;save()}}
+/* ---- bilder ---- */
+function show(i){const x=D[cur];imi=(i+x.im.length)%x.im.length;const m=x.im[imi];Q('im').src=m[0];Q('cap').textContent=(imi+1)+'/'+x.im.length+(m[2]?' · '+m[2]:'')+(m[3]?' · foto: '+m[3]:'');[...Q('thumbs').children].forEach((t,k)=>t.classList.toggle('sel',k===imi))}
+function info(){const x=D[cur];Q('info').innerHTML=`<b>str. ${x.s}</b> · ${x.d} · ${x.reg}${x.sted?' · '+x.sted:''} · ${x.t||''} · ${x.u||''} · <a target=_blank href="https://www.regobs.no/Registration/${x.id}">regObs ${x.id}</a><br>
+ regObs: start ${x.sm||'–'} moh → stopp ${x.pm||'–'} moh${x.bh?' · bruddhøyde '+x.bh+' m':''}${x.bb?' · bredde '+x.bb+' m':''} · veg: ${x.kr=='ja'?'krysser':(x.av?x.av+' m fra':'ukjent')} ${x.vr||''} · ${x.obs||''}<br><i>${(x.k||'').replace(/</g,'&lt;')}</i>`}
+Q('im').onclick=()=>zoom(Q('im').src);
+let sc=1,tx=0,ty=0,dr=null;
+function zoom(src){Q('ov').style.display='block';const i=Q('ovi');i.src=src;i.onload=()=>{sc=Math.min(innerWidth/i.naturalWidth,innerHeight/i.naturalHeight);tx=(innerWidth-i.naturalWidth*sc)/2;ty=(innerHeight-i.naturalHeight*sc)/2;ap()}}
+function ap(){Q('ovi').style.transform=`translate(${tx}px,${ty}px) scale(${sc})`}
+Q('ov').onwheel=e=>{e.preventDefault();const k=e.deltaY<0?1.2:1/1.2;tx=e.clientX-(e.clientX-tx)*k;ty=e.clientY-(e.clientY-ty)*k;sc*=k;ap()};
+Q('ov').onmousedown=e=>{dr=[e.clientX-tx,e.clientY-ty]};window.onmousemove=e=>{if(dr){tx=e.clientX-dr[0];ty=e.clientY-dr[1];ap()}};window.onmouseup=()=>dr=null;
+Q('ovx').onclick=()=>Q('ov').style.display='none';
+/* ---- navigasjon ---- */
+function go(d){load((cur+d+D.length)%D.length)}
+function load(i){cur=i;Q('sel').value=i;selF=null;draft=null;setMode(null);const x=D[cur];
+ Q('thumbs').innerHTML='';x.im.forEach((m,k)=>{const t=document.createElement('img');t.src=m[0];t.onclick=()=>show(k);Q('thumbs').appendChild(t)});
+ show(0);info();refLayer();drawAll();side();fit();prog()}
+Q('sel').onchange=()=>load(+Q('sel').value);Q('prev').onclick=()=>go(-1);Q('next').onclick=()=>go(1);
+/* ---- fil/eksport ---- */
+function dl(name,txt,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([txt],{type:type||'application/json'}));a.download=name;a.click()}
+Q('bsave').onclick=()=>dl('skredkartlegging_vurderinger_'+new Date().toISOString().slice(0,10)+'.json',JSON.stringify(S));
+Q('bload').onclick=()=>Q('fload').click();
+Q('fload').onchange=e=>{const f=e.target.files[0];if(!f)return;f.text().then(t=>{const o=JSON.parse(t);let n=0;for(const k in o){S[k]=o[k];n++}save();msg(n+' skred lest inn');load(cur)})};
+Q('bfile').onclick=async()=>{if(!window.showSaveFilePicker){msg('Nettleseren støtter ikke autolagring til fil. Bruk «Last ned vurderinger».');return}
+ try{fileH=await showSaveFilePicker({suggestedName:'skredkartlegging_vurderinger.json',types:[{description:'JSON',accept:{'application/json':['.json']}}]});save();Q('bfile').classList.add('on');msg('Autolagring på')}catch(e){msg('Avbrutt: '+e.message)}};
+function strip(o){for(const k in o)if(o[k]===null||o[k]===''||o[k]===undefined)delete o[k];return o}
+function feats(types){const out=[];D.forEach(x=>{const s=S[x.id];if(!s)return;s.feats.filter(f=>types.includes(f.type)).forEach(f=>{
+ const poly=TYP[f.type].poly,c=f.pts.map(p=>[p[1],p[0]]);if(poly)c.push(c[0]);
+ const o=stats(s);
+ out.push({type:'Feature',geometry:poly?{type:'Polygon',coordinates:[c]}:{type:'LineString',coordinates:c},properties:strip({regobs_id:x.id,type:f.type,dato:x.d,storrelse:x.s,thickness:(s.bh!==''?+s.bh:(x.bh?+x.bh:null)),ovre_losnekote:s.top!==''?+s.top:(o.topp!=null?o.topp:null),kalibrerbart:s.ok,kvalitet:s.q,notat:s.note,areal_m2:poly?Math.round(area(f.pts)):null,lengde_m:poly?null:Math.round(len(f.pts))})})})});return out}
+Q('bexp1').onclick=()=>dl('losneomrader_regobs_4326.geojson',JSON.stringify({type:'FeatureCollection',crs:{type:'name',properties:{name:'EPSG:4326'}},features:feats(['losne'])}),'application/geo+json');
+Q('bexp2').onclick=()=>dl('skredkartlegging_alt_4326.geojson',JSON.stringify({type:'FeatureCollection',features:feats(['losne','avsetning','bruddkant','lop'])}),'application/geo+json');
+function wkt(f,utm){const g=f.geometry;const q=p=>{const c=utm?utm33(p[1],p[0]).map(v=>v.toFixed(1)):[p[0].toFixed(6),p[1].toFixed(6)];return c.join(' ')};
+ return g.type=='Polygon'?'POLYGON(('+g.coordinates[0].map(q).join(',')+'))':'LINESTRING('+g.coordinates.map(q).join(',')+')'}
+Q('bexp3').onclick=()=>{const F=feats(['losne','avsetning','bruddkant','lop']);const h=['regobs_id','type','dato','storrelse','thickness','ovre_losnekote','areal_m2','lengde_m','kalibrerbart','kvalitet','notat','wkt_4326','wkt_25833'];
+ const q=v=>'"'+String(v==null?'':v).replace(/"/g,'""')+'"';
+ dl('skredkartlegging_alt.csv','\ufeff'+h.join(';')+'\n'+F.map(f=>[...h.slice(0,12).map(k=>q(f.properties[k])),q(wkt(f,false)),q(wkt(f,true))].join(';')).join('\n'),'text/csv')};
+
+/* ---- datafil (lokal, ikke i repoet) ---- */
+function setData(arr){D=arr;Q('sel').innerHTML='';D.forEach((x,i)=>Q('sel').add(new Option('',i)));Q('tom').style.display=D.length?'none':'block';Q('dinfo').textContent=D.length+' skred lastet';if(D.length)load(0)}
+Q('fdata').onchange=e=>{const f=e.target.files[0];if(!f)return;f.text().then(t=>{try{setData(JSON.parse(t))}catch(err){msg('Kunne ikke lese datafila: '+err.message)}})};
+Q('bdata').onclick=()=>Q('fdata').click();
+Q('btojob').onclick=()=>{const F=feats(['losne']);if(!F.length){msg('Ingen løsneområder tegnet ennå.');return}
+ const fc={type:'FeatureCollection',features:F};egneFC={fc,crs:'EPSG:4326'};egne.clearLayers();egne.addData(fc);
+ $('kilde').value='egne';vis();$('filinfo').textContent=F.length+' polygoner fra fanen Kartlegging (EPSG:4326, thickness = bruddhøyde der den er satt).';sjekk();msg(F.length+' løsneområder lagt inn som «Egne polygoner» i fanen Jobbfil (kart)')};
+window.klInvalidate=()=>setTimeout(()=>{map.invalidateSize();if(D.length)fit()},60);
+map.setView([61.5,8.5],6);
+Q('tom').style.display='block';prog();
+})();
 vis();
 </script>
 </body>
